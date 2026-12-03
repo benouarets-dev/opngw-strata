@@ -47,8 +47,13 @@ const withOrders = await db.query.customers.findMany({ with: { orders: true } })
   keys, unique constraints, foreign keys, checks, row-level security policies and tenant columns.
 - `select` with joins, grouping and `having`; `insert` with upsert; `update`; `delete`; `returning`
   everywhere; the `sql` tag with bound parameters; `l2Distance`, `cosineDistance`, `innerProduct`.
-- `db.batch([...])` is atomic; `db.transaction(fn)` where the driver has interactive transactions;
-  `db.withTenant(id)` scopes queries to one tenant.
+- `db.batch([...])` is atomic; `db.transaction(fn)` where the driver has interactive transactions
+  (nested ones are savepoints on PostgreSQL).
+- `db.withTenant(id, fn)` scopes every query on tables with `tenant(t.orgId)`: reads, joins and
+  relational queries are filtered, inserts get the column filled in, and writes to another tenant
+  throw. On PostgreSQL `fn` runs in a transaction with `set_config('app.tenant_id', id, true)`, so
+  the row-level security policy from the migrations applies too. The insert type still lists the
+  tenant column as required; pass it, or leave it out with a cast until a tenant-aware type lands.
 
 ## Drivers
 
@@ -132,6 +137,8 @@ strata migrate --allow-destructive    # also those that drop tables or columns o
 - **Tenancy:** `tenant(t.orgId)` adds the policy `<table>_tenant_isolation`
   (`org_id = NULLIF(current_setting('app.tenant_id', true), '')::<type>`) and forces row-level
   security, so the table owner is bound to it as well; `db.withTenant(id, fn)` sets the setting.
+  Outside `withTenant` an application role sees no rows of tenant tables; superusers and roles
+  with `BYPASSRLS` skip policies (use them for admin work only).
 - In code: `generateMigration`, `readMigrations`, `migrate(driver, migrations, options)` and, for
   tests and prototypes without files, `createSchema(driver, schema)` from `@opngw/strata/migrate`.
 

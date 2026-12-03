@@ -10,6 +10,11 @@ export interface PgTestSchema {
   schema: string
   /** Opens an extra pool on the same schema, e.g. with another role. */
   connect(options?: pg.PoolConfig): pg.Pool
+  /**
+   * A pool that acts as a role of its own without superuser rights (row-level security applies),
+   * with all privileges on the run's schema. The test server's user is a superuser.
+   */
+  appPool(): Promise<pg.Pool>
   drop(): Promise<void>
 }
 
@@ -42,15 +47,31 @@ export async function pgTestSchema(prefix = "strata_test"): Promise<PgTestSchema
     return pool
   }
   const pool = connect()
+  const role = `${schema}_app`
+  let roleCreated = false
   return {
     pool,
     schema,
     connect,
+    async appPool() {
+      if (!roleCreated) {
+        await pool.query(`CREATE ROLE "${role}" NOLOGIN NOSUPERUSER NOBYPASSRLS`)
+        roleCreated = true
+        await pool.query(`GRANT USAGE ON SCHEMA "${schema}" TO "${role}"`)
+        await pool.query(`GRANT ALL ON ALL TABLES IN SCHEMA "${schema}" TO "${role}"`)
+        await pool.query(`GRANT ALL ON ALL SEQUENCES IN SCHEMA "${schema}" TO "${role}"`)
+      }
+      return connect({ options: `-c search_path=${schema},public -c role=${role}` })
+    },
     async drop() {
       await Promise.all(pools.map((p) => p.end()))
       const c = new pg.Client({ connectionString: PG_URL })
       await c.connect()
       await c.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`)
+      if (roleCreated) {
+        await c.query(`DROP OWNED BY "${role}"`)
+        await c.query(`DROP ROLE IF EXISTS "${role}"`)
+      }
       await c.end()
     },
   }

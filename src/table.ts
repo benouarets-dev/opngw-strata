@@ -298,8 +298,8 @@ function build<TName extends string, TColumns extends Record<string, AnyColumn>>
         meta.policies.push(extra.def)
         break
       case "tenant":
+        // Row-level security for the tenant policy is part of the PostgreSQL DDL (migrations).
         meta.tenant = extra.def
-        if (extra.def.policy) meta.rls.enabled = true
         break
       case "strict":
         meta.strict = true
