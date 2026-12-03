@@ -15,12 +15,16 @@
   },
   "homepage": "https://opngw.com",
   "bin": {
-    "strata": "./dist/cli.js"
+    "strata": "./dist/bin.js"
   },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./migrate": {
+      "types": "./dist/migrate/index.d.ts",
+      "default": "./dist/migrate/index.js"
     },
     "./package.json": "./package.json"
   },
@@ -34,7 +38,7 @@
     "lint": "eslint .",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
-    "build": "rm -rf dist && tsc -p tsconfig.build.json && chmod +x dist/cli.js"
+    "build": "rm -rf dist && tsc -p tsconfig.build.json && chmod +x dist/bin.js"
   },
   "peerDependencies": {
     "@opngw/sdk": "^0.1.0",

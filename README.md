@@ -1,7 +1,7 @@
 # Strata
 
 Strata is the ORM of [opngw](https://opngw.com): the schema as TypeScript code, typed queries with
-inferred result types, relational queries without N+1, and (next) SQL migrations. It speaks SQLite
+inferred result types, relational queries without N+1, and SQL migrations generated from the schema. It speaks SQLite
 and PostgreSQL (with pgvector) and runs on any driver that implements a small interface.
 
 ```sh
@@ -86,6 +86,54 @@ const db = createDb(nodePostgresDriver(pool), { schema })
 On PostgreSQL, `bigint` columns come back as numbers (or as `bigint` with `{ mode: "bigint" }`),
 `bytea` as `Uint8Array` and `vector` as `number[]`. Raw `sql` aggregates such as `count(*)` arrive
 as strings unless mapped: ``sql<number>`count(*)`.mapWith(Number)``.
+
+## Migrations
+
+The schema is the source of truth. `strata generate` compares it with the snapshot of the last
+migration and writes the next numbered SQL file; `strata migrate` applies the pending files.
+
+```ts
+// strata.config.ts
+import { env } from "@opngw/sdk"
+import { bindingDriver } from "@opngw/strata"
+import { defineConfig } from "@opngw/strata/migrate"
+
+export default defineConfig({
+  dialect: "sqlite", // or "postgres"
+  schema: "./src/db/schema.ts", // or the module itself
+  out: "./migrations", // SQL files and snapshot.json, both committed
+  driver: () => bindingDriver(env.cache), // for `strata migrate`
+})
+```
+
+```sh
+strata generate --name add_profiles   # migrations/0002_add_profiles.sql
+strata check                          # exit 1 when the schema has changes without a migration
+strata migrate                        # apply pending migrations
+strata migrate --allow-destructive    # also those that drop tables or columns or change types
+```
+
+- **Files** are plain SQL, statements separated by `-- strata:break`. Review them and edit them
+  where needed (renames show up as a drop and an add); once applied, a file must not change: its
+  SHA-256 is recorded in `strata_migrations`.
+- **Destructive** migrations (dropped tables or columns, changed column types) start with
+  `-- strata:destructive <reason>`; `migrate` refuses them without `--allow-destructive`.
+- **PostgreSQL:** every migration runs in its own transaction under `pg_advisory_xact_lock`, so
+  parallel deploys apply each one once. Covers `CREATE EXTENSION IF NOT EXISTS vector` for vector
+  columns, `pgEnum` types (new values with `ALTER TYPE … ADD VALUE`; removing values needs a
+  hand-written migration), indexes with `USING`, operator classes and `WITH`, row-level security
+  (`ENABLE`/`FORCE`) and policies, and in-place `ALTER TABLE` for columns and constraints.
+- **SQLite:** every migration is one batch, so one request and one transaction on the opngw SQLite
+  binding. New columns use `ALTER TABLE … ADD COLUMN` where SQLite allows it; other changes rebuild
+  the table (new table, copy, swap), marked `-- strata:foreign-keys-off` so the copy does not
+  trigger `ON DELETE` actions. Foreign keys are checked after the rebuild. `PRAGMA foreign_keys` is
+  per connection: on the binding the rebuild relies on the database node running the batch on the
+  connection that got the pragma.
+- **Tenancy:** `tenant(t.orgId)` adds the policy `<table>_tenant_isolation`
+  (`org_id = NULLIF(current_setting('app.tenant_id', true), '')::<type>`) and forces row-level
+  security, so the table owner is bound to it as well; `db.withTenant(id, fn)` sets the setting.
+- In code: `generateMigration`, `readMigrations`, `migrate(driver, migrations, options)` and, for
+  tests and prototypes without files, `createSchema(driver, schema)` from `@opngw/strata/migrate`.
 
 ## Development
 

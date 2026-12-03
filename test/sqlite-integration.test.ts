@@ -12,15 +12,9 @@ import {
   type Driver,
 } from "../src/index.js"
 import * as schema from "./schema.js"
-import { customers, orderLines, orders, SQLITE_DDL } from "./schema.js"
+import { createSchema } from "../src/migrate/index.js"
+import { customers, orderLines, orders } from "./schema.js"
 import { fakeSqliteBinding, sdkSqliteBinding } from "./support/fake-binding.js"
-
-async function ddl(driver: Driver) {
-  const statements = SQLITE_DDL.split(";")
-    .map((s) => s.trim())
-    .filter(Boolean)
-  await driver.batch(statements.map((s) => ({ sql: s, params: [] })))
-}
 
 /** Counts binding requests (round trips) where the driver has them. */
 interface Target {
@@ -52,7 +46,7 @@ describe.each(drivers)("Strata on %s", (label, open) => {
 
   beforeAll(async () => {
     const target = await open()
-    await ddl(target.driver)
+    await createSchema(target.driver, schema)
     requests = target.requests
     db = createDb(target.driver, { schema })
   })

@@ -14,7 +14,8 @@ import {
   sql,
   type Database,
 } from "../src/index.js"
-import { documents, PG_DDL } from "./pg-schema.js"
+import { createSchema } from "../src/migrate/index.js"
+import { documents } from "./pg-schema.js"
 import * as portable from "./schema.js"
 import { customers, orderLines, orders } from "./schema.js"
 import { PG_URL, pgTestSchema, type PgTestSchema } from "./support/pg.js"
@@ -27,8 +28,9 @@ describe.skipIf(!PG_URL)("Strata on PostgreSQL (node-postgres)", () => {
 
   beforeAll(async () => {
     ctx = await pgTestSchema()
-    await ctx.pool.query(PG_DDL)
-    db = createDb(nodePostgresDriver(ctx.pool), { schema })
+    const driver = nodePostgresDriver(ctx.pool)
+    await createSchema(driver, schema)
+    db = createDb(driver, { schema })
   })
   afterAll(() => ctx?.drop())
 
