@@ -1,0 +1,113 @@
+# Strata
+
+Strata is the ORM of [opngw](https://opngw.com): the schema as TypeScript code, typed queries with
+inferred result types, relational queries without N+1, and (next) SQL migrations. It speaks SQLite
+and PostgreSQL (with pgvector) and runs on any driver that implements a small interface.
+
+```sh
+pnpm add @opngw/strata
+```
+
+| Package                                       | Repository                                               | Status |
+| --------------------------------------------- | -------------------------------------------------------- | ------ |
+| `@opngw/strata`                               | this one                                                 | 0.1    |
+| `@opngw/sdk` (bindings client, optional peer) | [opngw-sdk](https://github.com/benouarets-dev/opngw-sdk) | 0.1    |
+
+## Schema and queries
+
+```ts
+import { createDb, eq, integer, openSqlite, relations, table, text, timestamp } from "@opngw/strata"
+
+export const customers = table("customers", {
+  id: integer().primaryKey().identity(),
+  name: text().notNull(),
+  createdAt: timestamp().notNull().defaultNow(),
+})
+export const orders = table("orders", {
+  id: integer().primaryKey().identity(),
+  customerId: integer()
+    .notNull()
+    .references(() => customers.id, { onDelete: "cascade" }),
+})
+export const customersRelations = relations(customers, ({ many }) => ({ orders: many(orders) }))
+
+const db = createDb(await openSqlite("app.db"), {
+  schema: { customers, orders, customersRelations },
+})
+
+const [ada] = await db.insert(customers).values({ name: "Ada" }).returning()
+const rows = await db.select().from(customers).where(eq(customers.name, "Ada"))
+const withOrders = await db.query.customers.findMany({ with: { orders: true } }) // one query per level
+```
+
+- Portable column types (`text`, `varchar`, `enumeration`, `integer`, `bigint`, `real`, `boolean`,
+  `timestamp`, `json`, `uuid`, `blob`) and PostgreSQL-only ones (`jsonb`, `.array()`, `pgEnum`,
+  `vector(n)`); `pgTable`/`sqliteTable` pin a table to one dialect.
+- Indexes (including `.using("hnsw").ops("vector_cosine_ops").with({ m: 16 })`), composite primary
+  keys, unique constraints, foreign keys, checks, row-level security policies and tenant columns.
+- `select` with joins, grouping and `having`; `insert` with upsert; `update`; `delete`; `returning`
+  everywhere; the `sql` tag with bound parameters; `l2Distance`, `cosineDistance`, `innerProduct`.
+- `db.batch([...])` is atomic; `db.transaction(fn)` where the driver has interactive transactions;
+  `db.withTenant(id)` scopes queries to one tenant.
+
+## Drivers
+
+Strata depends on no database client. A driver is the `Driver` interface (`execute`, `batch`,
+`transaction`); Strata ships these:
+
+| Driver                                      | Database                                | Transactions |
+| ------------------------------------------- | --------------------------------------- | ------------ |
+| `openSqlite(path)` / `nodeSqliteDriver(db)` | `node:sqlite` (Node 22.12+)             | interactive  |
+| `bindingDriver(env.cache)`                  | SQLite binding of `@opngw/sdk` on opngw | `batch` only |
+
+`bindingDriver` takes anything with the `execute()` method of the SDK's SQLite binding, so
+`@opngw/sdk` is an **optional peer dependency**: install it next to Strata when the app runs on
+opngw.
+
+```ts
+import { env } from "@opngw/sdk"
+import { bindingDriver, createDb } from "@opngw/strata"
+import * as schema from "./schema"
+
+const db = createDb(bindingDriver(env.cache), { schema })
+```
+
+## Development
+
+```sh
+pnpm install
+scripts/check.sh   # install, prettier, eslint, typecheck, tests, build, gitleaks
+pnpm test          # tests only
+```
+
+- **PostgreSQL tests** run when `STRATA_TEST_PG_URL` is set (a server with pgvector), or when
+  `~/.config/opngw-dev-pg-url` holds such a URL. Each run creates its own schema and drops it.
+- **Contract tests against `@opngw/sdk`:** Strata does not install the SDK. Point
+  `STRATA_SDK_PATH` at a built checkout of the SDK package and the SQLite tests also run through
+  the real SDK over its mock bindings server:
+
+  ```sh
+  (cd ../opngw-sdk/js && pnpm install && pnpm build)
+  STRATA_SDK_PATH=../opngw-sdk/js/sdk pnpm test
+  ```
+
+  To try an unreleased SDK in an app together with Strata, link it there
+  (`pnpm add @opngw/sdk@link:../opngw-sdk/js/sdk`), not in this repository.
+
+## Release
+
+`@opngw/strata` is released on its own, independently of `@opngw/sdk`:
+
+1. Raise `version` in `package.json` (`X.Y.Z`, or `X.Y.Z-beta.N` for a beta) and commit.
+2. Run `scripts/check.sh`, then tag and push: `git tag -a vX.Y.Z -m "@opngw/strata X.Y.Z"`,
+   `git push origin vX.Y.Z`.
+3. The workflow `.github/workflows/release.yml` runs the gate (with a pgvector PostgreSQL service)
+   and `npm publish --access public --provenance` under the dist-tag `latest`, or `beta` for a
+   prerelease. It needs the secret `NPM_TOKEN` or npm trusted publishing for this repository.
+
+Fallback from a machine: `scripts/publish.sh` (gate, `npm publish`, local tag; no provenance).
+`OPNGW_PUBLISH_DRY_RUN=1 scripts/publish.sh` shows what would be published.
+
+## License
+
+AGPL-3.0-only, like opngw.

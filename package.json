@@ -1,0 +1,71 @@
+{
+  "name": "@opngw/strata",
+  "version": "0.1.0",
+  "description": "Strata, the opngw ORM: schema as code, typed queries and SQL migrations for SQLite and PostgreSQL",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "sideEffects": false,
+  "packageManager": "pnpm@11.17.0",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/benouarets-dev/opngw-strata.git"
+  },
+  "homepage": "https://opngw.com",
+  "bin": {
+    "strata": "./dist/cli.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "lint": "eslint .",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "build": "rm -rf dist && tsc -p tsconfig.build.json && chmod +x dist/cli.js"
+  },
+  "peerDependencies": {
+    "@opngw/sdk": "^0.1.0",
+    "pg": "^8.13.0"
+  },
+  "peerDependenciesMeta": {
+    "@opngw/sdk": {
+      "optional": true
+    },
+    "pg": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^26.6.11",
+    "@types/pg": "^8.23.1",
+    "eslint": "^10.16.0",
+    "pg": "^8.23.1",
+    "prettier": "^3.10.2",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.74.0",
+    "vite": "8.4.1",
+    "vitest": "^5.1.2"
+  },
+  "keywords": [
+    "opngw",
+    "orm",
+    "sqlite",
+    "postgresql",
+    "pgvector",
+    "migrations"
+  ]
+}

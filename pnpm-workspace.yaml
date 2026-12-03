@@ -1,0 +1,5 @@
+# Strata's peers (@opngw/sdk, pg) are optional and used only through structural types, so pnpm does
+# not install peers on its own; pg (PostgreSQL tests) and vite (for vitest) are dev dependencies.
+autoInstallPeers: false
+minimumReleaseAgeExclude:
+  - prettier@3.10.2
