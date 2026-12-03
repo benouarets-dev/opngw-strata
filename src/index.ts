@@ -62,3 +62,11 @@ export type { Driver, DriverQuery, DriverResult } from "./driver.js"
 export { bindingDriver, type SqliteBindingLike } from "./drivers/binding.js"
 export { nodeSqliteDriver, openSqlite, type DatabaseSyncLike } from "./drivers/node-sqlite.js"
 export { StrataError, UnsupportedError } from "./errors.js"
+export {
+  nodePostgresDriver,
+  nodePostgresClientDriver,
+  type PgPoolLike,
+  type PgClientLike,
+  type PgQueryConfig,
+  type PgQueryResultLike,
+} from "./drivers/node-postgres.js"
