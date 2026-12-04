@@ -1,6 +1,6 @@
 import type { AnyColumn } from "./columns.js"
 import { StrataError } from "./errors.js"
-import { tableMeta, type AnyTable } from "./table.js"
+import { isTable, primaryKeyColumns, tableMeta, type AnyTable } from "./table.js"
 
 export interface RelationConfig {
   /** Columns of the source table. */
@@ -17,12 +17,37 @@ export class One<TTarget extends AnyTable = AnyTable> {
   ) {}
 }
 
+/** A many-to-many relation's join table and its two keys. */
+export interface ThroughConfig {
+  /** The join table. */
+  table: AnyTable
+  /** Its column that references the source table. */
+  source: AnyColumn
+  /** Its column that references the target table. */
+  target: AnyColumn
+}
+
+/** `many(target, …)`: a key on the target (`fields`/`references`) or a join table (`through`). */
+export type ManyConfig = RelationConfig | { through: AnyTable | ThroughConfig }
+
 export class Many<TTarget extends AnyTable = AnyTable> {
   readonly kind = "many" as const
+  /** The relation's keys on the target, when given. */
+  readonly config: RelationConfig | undefined
+  /** Many-to-many: the join table, when given. */
+  readonly through: AnyTable | ThroughConfig | undefined
   constructor(
     readonly target: TTarget,
-    readonly config: RelationConfig | undefined,
-  ) {}
+    config: ManyConfig | undefined,
+  ) {
+    if (config && "through" in config) {
+      this.config = undefined
+      this.through = config.through
+    } else {
+      this.config = config
+      this.through = undefined
+    }
+  }
 }
 
 export type Relation = One | Many
@@ -41,8 +66,12 @@ export class Relations<
 export interface RelationHelpers {
   /** To-one. With `fields`/`references` the source holds the key; without, it is inferred. */
   one: <T extends AnyTable>(target: T, config?: RelationConfig) => One<T>
-  /** To-many: the target holds a key referencing the source (inferred unless given). */
-  many: <T extends AnyTable>(target: T, config?: RelationConfig) => Many<T>
+  /**
+   * To-many: the target holds a key referencing the source (inferred unless given), or, with
+   * `{ through: joinTable }`, many-to-many over a join table whose foreign keys reference both
+   * (or `{ through: { table, source, target } }` naming its two columns).
+   */
+  many: <T extends AnyTable>(target: T, config?: ManyConfig) => Many<T>
 }
 
 /**
@@ -66,10 +95,15 @@ export function relations<T extends AnyTable, TConfig extends Record<string, Rel
   return new Relations(table, define(helpers))
 }
 
-/** The join keys of a relation: `sourceColumns[i]` matches `targetColumns[i]`. */
+/**
+ * The join keys of a relation: `sourceColumns[i]` matches `targetColumns[i]`. A many-to-many
+ * relation also has `through`: `source` holds the values of `sourceColumns`, `target` those of
+ * `targetColumns`.
+ */
 export interface ResolvedRelation {
   sourceColumns: AnyColumn[]
   targetColumns: AnyColumn[]
+  through?: { table: AnyTable; source: AnyColumn[]; target: AnyColumn[] }
 }
 
 function foreignKeysFrom(from: AnyTable, to: AnyTable): ResolvedRelation[] {
@@ -93,6 +127,7 @@ export function resolveRelation(
   relation: Relation,
   all: Relations[],
 ): ResolvedRelation {
+  if (relation.kind === "many" && relation.through) return resolveThrough(source, name, relation)
   if (relation.config) {
     return relation.kind === "one"
       ? { sourceColumns: relation.config.fields, targetColumns: relation.config.references }
@@ -105,6 +140,7 @@ export function resolveRelation(
     if (tableMeta(r.table).name !== targetName) continue
     for (const inverse of Object.values(r.config)) {
       if (
+        !(inverse.kind === "many" && inverse.through) &&
         inverse.config &&
         tableMeta(inverse.target).name === sourceName &&
         inverse.kind !== relation.kind
@@ -132,4 +168,51 @@ export function resolveRelation(
     )
   }
   return candidates[0]!
+}
+
+/** The column a foreign key column references, or the single primary key column of `table`. */
+function referencedColumn(column: AnyColumn, table: AnyTable, what: string): AnyColumn {
+  const name = tableMeta(table).name
+  const ref = column.def.references?.column()
+  if (ref && ref.tableName === name) return ref
+  const pk = primaryKeyColumns(table)
+  if (pk.length !== 1)
+    throw new StrataError(
+      `${what}: ${column.tableName}.${column.name} references no single key of ${name}`,
+    )
+  return pk[0]!
+}
+
+function resolveThrough(source: AnyTable, name: string, relation: Many): ResolvedRelation {
+  const sourceName = tableMeta(source).name
+  const targetName = tableMeta(relation.target).name
+  const what = `relation ${sourceName}.${name}`
+  let config: ThroughConfig
+  if (isTable(relation.through)) {
+    const table = relation.through
+    const columnsTo = (to: string) =>
+      Object.values(tableMeta(table).columns).filter(
+        (c) => c.def.references?.column().tableName === to,
+      )
+    const fromSource = columnsTo(sourceName)
+    const toTarget = columnsTo(targetName)
+    if (sourceName === targetName || fromSource.length !== 1 || toTarget.length !== 1) {
+      throw new StrataError(
+        `${what}: the join table ${tableMeta(table).name} needs exactly one foreign key to ${sourceName} and one to ${targetName}; pass { through: { table, source, target } }`,
+      )
+    }
+    config = { table, source: fromSource[0]!, target: toTarget[0]! }
+  } else {
+    config = relation.through!
+  }
+  const throughName = tableMeta(config.table).name
+  for (const c of [config.source, config.target]) {
+    if (c.tableName !== throughName)
+      throw new StrataError(`${what}: ${c.tableName}.${c.name} is not a column of ${throughName}`)
+  }
+  return {
+    sourceColumns: [referencedColumn(config.source, source, what)],
+    targetColumns: [referencedColumn(config.target, relation.target, what)],
+    through: { table: config.table, source: [config.source], target: [config.target] },
+  }
 }

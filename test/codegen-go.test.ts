@@ -5,7 +5,7 @@ import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { afterAll, beforeAll, describe, expect, test } from "vitest"
 import { main } from "../src/cli.js"
-import { blob, integer, pgTable, table, text } from "../src/index.js"
+import { blob, integer, json, pgTable, table, text } from "../src/index.js"
 import {
   diffSnapshots,
   generateGo,
@@ -148,6 +148,34 @@ describe("Go names", () => {
     expect(() => generateGo({ blobs }, { package: "db" })).toThrow(/blob arrays/)
     const wt = table("with_tenant", { id: integer().primaryKey(), name: text() })
     expect(() => generateGo({ wt }, { package: "db" })).toThrow(/method of Queries/)
+    const batches = table("batches", { id: integer().primaryKey() })
+    expect(() => generateGo({ batches }, { package: "db" })).toThrow(/Batch .* go\.names/)
+    const bad = table("bad", { data: json().goType("Thing", "example.com/model") })
+    expect(() => generateGo({ bad }, { package: "db" })).toThrow(/names no package/)
+  })
+})
+
+describe("Go types of JSON columns and portable defaults", () => {
+  test("imports the type's package, under its name when the path says otherwise", () => {
+    const things = table("things", {
+      id: text().primaryKey().defaultGenerator("uuidv7"),
+      a: json().notNull().goType("model.A", "example.com/app/model"),
+      b: json().goType("[]v2.B", "example.com/lib/v2"),
+      c: json().goType("map[string]other.C", "example.com/go-thing"),
+      d: json().goType("map[string]any"),
+      raw: json(),
+    })
+    const go = generateGo({ things }, { package: "db" })
+    expect(go).toContain(
+      'import (\n\t"context"\n\t"encoding/json"\n\n\t"example.com/app/model"\n\tother "example.com/go-thing"\n\tv2 "example.com/lib/v2"\n\t"github.com/benouarets-dev/opngw-sdk/strata"\n)',
+    )
+    // NULL is a nil pointer; JSON's null is the zero value of the type.
+    expect(go).toMatch(/\tA +model\.A +`json:"a"`/)
+    expect(go).toMatch(/\tB +\*\[\]v2\.B +`json:"b"`/)
+    expect(go).toMatch(/\tRaw +json\.RawMessage +`json:"raw"`/)
+    // A portable generator makes the field optional; $defaultFn alone does not.
+    expect(go).toMatch(/\tID +strata\.Opt\[string\]/)
+    expect(go).toContain("Generate: strata.GenerateUUIDv7")
   })
 })
 

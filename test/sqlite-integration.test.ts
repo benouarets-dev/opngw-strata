@@ -5,6 +5,7 @@ import {
   createDb,
   desc,
   eq,
+  excluded,
   openSqlite,
   sql,
   UnsupportedError,
@@ -13,7 +14,7 @@ import {
 } from "../src/index.js"
 import * as schema from "./schema.js"
 import { createSchema } from "../src/migrate/index.js"
-import { customers, orderLines, orders } from "./schema.js"
+import { customers, orderLines, orderTags, orders, tags } from "./schema.js"
 import { fakeSqliteBinding, sdkSqliteBinding } from "./support/fake-binding.js"
 
 /** Counts binding requests (round trips) where the driver has them. */
@@ -160,6 +161,87 @@ describe.each(drivers)("Strata on %s", (label, open) => {
       with: { orders: { limit: 1, orderBy: (o, { desc }) => [desc(o.id)] } },
     })
     expect(limited[0]!.orders.map((o) => o.id)).toEqual([2])
+  })
+
+  test("many-to-many relations through a join table", async () => {
+    const made = await db
+      .insert(tags)
+      .values([{ name: "red" }, { name: "blue" }, { name: "green" }])
+      .returning()
+    const [red, blue, green] = made
+    // Portable generators (and $defaultFn, which wins in TypeScript).
+    expect(red!.id).toMatch(/^[0-9A-HJKMNP-TV-Z]{26}$/)
+    expect(red!.uid).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+    )
+    expect(red!.code).toBe("js-code")
+    expect(red!.slug).toMatch(/^[A-Za-z0-9_-]{21}$/)
+    expect(red!.seenAt).toBeInstanceOf(Date)
+    await db.insert(orderTags).values([
+      { orderId: 1, tagId: red!.id },
+      { orderId: 1, tagId: blue!.id },
+      { orderId: 2, tagId: blue!.id },
+      { orderId: 3, tagId: green!.id },
+    ])
+    const before = requests?.() ?? 0
+    const result = await db.query.orders.findMany({
+      columns: { id: true },
+      orderBy: (o, { asc }) => [asc(o.id)],
+      with: { tags: { columns: { name: true }, orderBy: (t, { asc }) => [asc(t.name)] } },
+    })
+    if (requests) expect(requests() - before).toBe(2)
+    expect(result).toEqual([
+      { id: 1, tags: [{ name: "blue" }, { name: "red" }] },
+      { id: 2, tags: [{ name: "blue" }] },
+      { id: 3, tags: [{ name: "green" }] },
+    ])
+    const back = await db.query.tags.findMany({
+      where: (t, { eq }) => eq(t.name, "blue"),
+      with: {
+        orders: {
+          orderBy: (o, { desc }) => [desc(o.id)],
+          limit: 1,
+          with: { customer: { columns: { name: true } } },
+        },
+      },
+    })
+    expect(back.map((t) => [t.name, t.orders.map((o) => [o.id, o.customer?.name])])).toEqual([
+      ["blue", [[2, "Ada"]]],
+    ])
+  })
+
+  test("upserts on a unique index and the primary key, with returning", async () => {
+    const [first] = await db
+      .insert(tags)
+      .values({ name: "red", hits: 5 })
+      .onConflictDoUpdate({
+        target: tags.name,
+        set: { hits: sql`${tags.hits} + ${excluded(tags.hits)}` },
+      })
+      .returning({ id: tags.id, name: tags.name, hits: tags.hits })
+    expect(first).toMatchObject({ name: "red", hits: 5 })
+    const red = await db.select().from(tags).where(eq(tags.name, "red"))
+    expect(red).toHaveLength(1)
+    expect(first!.id).toBe(red[0]!.id)
+    const skipped = await db
+      .insert(tags)
+      .values({ id: red[0]!.id, name: "other" })
+      .onConflictDoNothing({ target: tags.id })
+      .returning()
+    expect(skipped).toEqual([])
+    const fresh = await db
+      .insert(tags)
+      .values({ name: "violet" })
+      .onConflictDoNothing({ target: tags.name })
+      .returning({ name: tags.name })
+    expect(fresh).toEqual([{ name: "violet" }])
+    expect(() =>
+      db
+        .insert(tags)
+        .values({ name: "x" })
+        .onConflictDoUpdate({ target: customers.email, set: { hits: 1 } })
+        .toSQL(),
+    ).toThrow(/not a column of tags/)
   })
 
   test("update and delete with returning", async () => {

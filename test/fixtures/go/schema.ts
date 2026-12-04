@@ -14,10 +14,12 @@ import {
   pgTable,
   primaryKey,
   real,
+  relations,
   table,
   tenant,
   text,
   timestamp,
+  unique,
   uuid,
   varchar,
   vector,
@@ -40,6 +42,14 @@ export const customers = table(
     ref: text()
       .notNull()
       .$defaultFn(() => crypto.randomUUID()),
+    // A JavaScript default with a portable one next to it: optional in Go.
+    code: text()
+      .notNull()
+      .$defaultFn(() => "js")
+      .defaultGenerator("nanoid"),
+    // JSON columns with Go types of their own (encoding/json).
+    prefs: json().notNull().default({}).goType("Prefs"),
+    home: json().goType("netip.Addr", "net/netip"),
   },
   (t) => [index("customers_created_idx").on(t.createdAt)],
 )
@@ -67,6 +77,53 @@ export const orderItems = table(
   },
   (t) => [primaryKey(t.orderId, t.line)],
 )
+
+// Tags of a tenant: names are unique per tenant; ids and values from portable generators.
+export const tags = table(
+  "tags",
+  {
+    id: text().primaryKey().defaultGenerator("ulid"),
+    orgId: bigint().notNull(),
+    name: text().notNull(),
+    uid: uuid().notNull().defaultGenerator("uuidv7"),
+    seenAt: timestamp().notNull().defaultGenerator("now"),
+    uses: integer().notNull().default(0),
+  },
+  (t) => [unique("tags_org_name_key", t.orgId, t.name), tenant(t.orgId)],
+)
+
+// The join table of projects and tags (many-to-many), scoped to the tenant too.
+export const projectTags = table(
+  "project_tags",
+  {
+    projectId: uuid()
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    tagId: text()
+      .notNull()
+      .references(() => tags.id, { onDelete: "cascade" }),
+    orgId: bigint().notNull(),
+  },
+  (t) => [primaryKey(t.projectId, t.tagId), tenant(t.orgId)],
+)
+
+export const customersRelations = relations(customers, ({ many }) => ({
+  items: many(orderItems),
+}))
+
+export const orderItemsRelations = relations(orderItems, ({ one }) => ({
+  customer: one(customers, { fields: [orderItems.orderId], references: [customers.id] }),
+}))
+
+export const projectsRelations = relations(projects, ({ many }) => ({
+  tags: many(tags, { through: projectTags }),
+}))
+
+export const tagsRelations = relations(tags, ({ many }) => ({
+  projects: many(projects, {
+    through: { table: projectTags, source: projectTags.tagId, target: projectTags.projectId },
+  }),
+}))
 
 export const events = table("events", {
   name: text().notNull(),

@@ -1,4 +1,6 @@
 import type { Dialect, DialectName } from "./dialect.js"
+import { StrataError } from "./errors.js"
+import { GENERATOR_NAMES, type GeneratorName } from "./generators.js"
 import { ColumnRef, SQL, type SQLWrapper } from "./sql.js"
 
 export type ColumnKind =
@@ -16,6 +18,22 @@ export type ColumnKind =
   | "pgEnum"
   | "blob"
   | "vector"
+
+/** A Go type for a JSON column in generated Go code (`strata generate go`). */
+export interface GoType {
+  /** A Go type expression: `Settings`, `model.Settings`, `map[string]any`, `[]string`. */
+  type: string
+  /** Import path of the package the type comes from (`example.com/app/model`). */
+  import?: string
+}
+
+const GENERATOR_KINDS: Record<GeneratorName, readonly ColumnKind[]> = {
+  uuid: ["uuid", "text", "varchar"],
+  uuidv7: ["uuid", "text", "varchar"],
+  ulid: ["text", "varchar"],
+  nanoid: ["text", "varchar"],
+  now: ["timestamp"],
+}
 
 export type ReferentialAction = "cascade" | "restrict" | "no action" | "set null" | "set default"
 
@@ -45,6 +63,10 @@ export interface ColumnDef {
   defaultRandom?: boolean
   /** `timestamp().defaultNow()`. */
   defaultNow?: boolean
+  /** `defaultGenerator(name)`: a portable generator both runtimes (TypeScript and Go) run. */
+  generator?: GeneratorName
+  /** `goType(type, importPath)`: the Go type of a JSON column in generated Go code. */
+  go?: GoType
   references?: {
     column: () => Column
     onDelete?: ReferentialAction
@@ -129,10 +151,45 @@ export class Column<
     return this as unknown as Column<TData, TNotNull, true>
   }
 
-  /** A default computed in JS at insert time (not in the database). */
+  /**
+   * A default computed in JS at insert time (not in the database). It runs in TypeScript only:
+   * generated Go code requires the column unless it also has a portable default
+   * (`defaultGenerator`, `default`, `defaultNow`, `defaultRandom`), which Go then uses.
+   */
   $defaultFn(fn: () => TData): Column<TData, TNotNull, true> {
     this.def.defaultFn = fn
     return this as unknown as Column<TData, TNotNull, true>
+  }
+
+  /**
+   * A portable default: a named generator that Strata runs at insert time in TypeScript and in
+   * generated Go code alike (`uuid`, `uuidv7`, `ulid`, `nanoid` for text and uuid columns, `now`
+   * for timestamps). Nothing changes in the database's DDL. A `$defaultFn` on the same column
+   * wins in TypeScript.
+   */
+  defaultGenerator(name: GeneratorName): Column<TData, TNotNull, true> {
+    if (!GENERATOR_NAMES.includes(name))
+      throw new StrataError(`unknown generator ${name as string}`)
+    if (this.def.array || !GENERATOR_KINDS[name].includes(this.def.kind))
+      throw new StrataError(
+        `generator ${name} makes ${GENERATOR_KINDS[name].join(", ")} values, not ${this.def.kind}${this.def.array ? "[]" : ""}`,
+      )
+    this.def.generator = name
+    return this as unknown as Column<TData, TNotNull, true>
+  }
+
+  /**
+   * The Go type of a JSON column in generated Go code (default `json.RawMessage`): values are
+   * written with `encoding/json` and read back into it. Pass the package's import path when the
+   * type lives in another package: `goType("model.Settings", "example.com/app/model")`.
+   */
+  goType(type: string, importPath?: string): this {
+    if (this.def.kind !== "json" && this.def.kind !== "jsonb")
+      throw new StrataError(`goType is for json and jsonb columns, not ${this.def.kind}`)
+    if (this.def.array) throw new StrataError("goType is not supported on arrays")
+    if (!type.trim()) throw new StrataError("goType needs a type")
+    this.def.go = importPath === undefined ? { type } : { type, import: importPath }
+    return this
   }
 
   /** Narrows the JS type, e.g. `text().$type<"a" | "b">()` or `json().$type<Settings>()`. */

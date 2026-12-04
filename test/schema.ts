@@ -3,6 +3,7 @@ import {
   boolean,
   index,
   integer,
+  primaryKey,
   json,
   real,
   relations,
@@ -51,6 +52,34 @@ export const orderLines = table("order_lines", {
   price: real().notNull(),
 })
 
+/** Ids from portable generators; `code` has a JS default and a portable one. */
+export const tags = table("tags", {
+  id: text().primaryKey().defaultGenerator("ulid"),
+  name: text().notNull().unique(),
+  uid: uuid().notNull().defaultGenerator("uuidv7"),
+  code: text()
+    .notNull()
+    .$defaultFn(() => "js-code")
+    .defaultGenerator("nanoid"),
+  slug: text().notNull().defaultGenerator("nanoid"),
+  seenAt: timestamp().defaultGenerator("now"),
+  hits: integer().notNull().default(0),
+})
+
+/** Join table of orders and tags (many-to-many). */
+export const orderTags = table(
+  "order_tags",
+  {
+    orderId: integer()
+      .notNull()
+      .references(() => orders.id, { onDelete: "cascade" }),
+    tagId: text()
+      .notNull()
+      .references(() => tags.id, { onDelete: "cascade" }),
+  },
+  (t) => [primaryKey(t.orderId, t.tagId)],
+)
+
 export const customersRelations = relations(customers, ({ many }) => ({
   orders: many(orders),
 }))
@@ -58,6 +87,13 @@ export const customersRelations = relations(customers, ({ many }) => ({
 export const ordersRelations = relations(orders, ({ one, many }) => ({
   customer: one(customers, { fields: [orders.customerId], references: [customers.id] }),
   lines: many(orderLines),
+  tags: many(tags, { through: orderTags }),
+}))
+
+export const tagsRelations = relations(tags, ({ many }) => ({
+  orders: many(orders, {
+    through: { table: orderTags, source: orderTags.tagId, target: orderTags.orderId },
+  }),
 }))
 
 export const orderLinesRelations = relations(orderLines, ({ one }) => ({

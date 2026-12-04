@@ -8,9 +8,13 @@ import {
   gt,
   ilike,
   inArray,
+  integer,
   isNull,
   or,
   sql,
+  table,
+  tenant,
+  text,
   type Driver,
 } from "../src/index.js"
 import * as schema from "./schema.js"
@@ -150,6 +154,36 @@ describe("mutations", () => {
     expect(
       lite.insert(customers).values({ name: "A", email: "a" }).onConflictDoNothing().toSQL().sql,
     ).toBe('INSERT INTO "customers" ("name", "email") VALUES (?, ?) ON CONFLICT DO NOTHING')
+    expect(() =>
+      pg
+        .insert(customers)
+        .values({ name: "A", email: "a" })
+        .onConflictDoNothing({ target: orders.id })
+        .toSQL(),
+    ).toThrow(/orders.id is not a column of customers/)
+  })
+
+  test("upserts inside withTenant update the tenant's rows only", async () => {
+    const notes = table(
+      "notes",
+      { id: integer().primaryKey(), orgId: integer().notNull(), body: text().notNull() },
+      (t) => [tenant(t.orgId)],
+    )
+    const driver: Driver = {
+      ...fakeDriver("sqlite"),
+      interactiveTransactions: false,
+    }
+    await createDb(driver).withTenant(7, (t) => {
+      const q = t
+        .insert(notes)
+        .values({ id: 1, orgId: 7, body: "x" })
+        .onConflictDoUpdate({ target: notes.id, set: { body: excluded(notes.body) } })
+      expect(q.toSQL()).toEqual({
+        sql: 'INSERT INTO "notes" ("id", "org_id", "body") VALUES (?, ?, ?) ON CONFLICT ("id") DO UPDATE SET "body" = excluded."body" WHERE "notes"."org_id" = ?',
+        params: [1, 7, "x", 7],
+      })
+      return Promise.resolve()
+    })
   })
 
   test("update and delete", () => {
@@ -203,6 +237,11 @@ test("result types are inferred", () => {
       with: { lines: true, customer: { columns: { name: true } } },
     })
   type Rel = Awaited<ReturnType<typeof rel>>[number]
+  const viaJoinTable = () =>
+    lite.query.orders.findMany({ with: { tags: { columns: { name: true } } } })
+  expectTypeOf<Awaited<ReturnType<typeof viaJoinTable>>[number]["tags"]>().toEqualTypeOf<
+    { name: string }[]
+  >()
   expectTypeOf<Rel["id"]>().toEqualTypeOf<number>()
   expectTypeOf<Rel["customer"]>().toEqualTypeOf<{ name: string } | null>()
   expectTypeOf<Rel["lines"][number]["sku"]>().toEqualTypeOf<string>()

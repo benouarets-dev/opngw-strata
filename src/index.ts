@@ -22,7 +22,9 @@ export {
   type ColumnDef,
   type PgEnum,
   type ReferentialAction,
+  type GoType,
 } from "./columns.js"
+export { uuidv4, uuidv7, ulid, nanoid, type GeneratorName } from "./generators.js"
 export {
   table,
   pgTable,
@@ -45,7 +47,15 @@ export {
   type InferInsert,
   type TableMeta,
 } from "./table.js"
-export { relations, type Relations, type One, type Many } from "./relations.js"
+export {
+  relations,
+  type Relations,
+  type One,
+  type Many,
+  type ManyConfig,
+  type RelationConfig,
+  type ThroughConfig,
+} from "./relations.js"
 export * from "./operators.js"
 export { excluded, type UpdateSet } from "./query/mutations.js"
 export type { QueryResult } from "./query/builder.js"

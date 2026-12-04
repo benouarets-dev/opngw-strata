@@ -1,3 +1,4 @@
+import type { AnyColumn } from "../columns.js"
 import { StrataError } from "../errors.js"
 import * as operators from "../operators.js"
 import { Many, One, Relations, resolveRelation, type Relation } from "../relations.js"
@@ -142,16 +143,46 @@ export class RelationalQuery<TSchema, T extends AnyTable> {
     return out
   }
 
-  /** Loads rows of `table` (optionally restricted to `keyColumn IN keys`) and their relations. */
+  /**
+   * Loads rows of `table` (optionally restricted to `keyColumn IN keys`) and their relations.
+   * With `restrict.through` the rows come through a join table: `through.target` matches the
+   * key column of `table` and `through.source` (selected as `__strata_parent`) holds the parent's
+   * key.
+   */
   private async load(
     table: AnyTable,
     config: LooseConfig,
-    restrict: { column: SQL; keys: unknown[] } | undefined,
+    restrict:
+      | {
+          column: SQL
+          keys: unknown[]
+          through?: { table: AnyTable; source: AnyColumn; target: AnyColumn; key: AnyColumn }
+        }
+      | undefined,
   ): Promise<Record<string, unknown>[]> {
     const dialect = this.session.dialect
     const selections = tableSelections(table)
+    const through = restrict?.through
+    const allSelections = through
+      ? [
+          ...selections,
+          {
+            path: [PARENT] as [string],
+            value: sql`${through.source} AS ${sql.raw(`"${PARENT}"`)}`.mapWith((v) =>
+              through.source.decode(v, dialect),
+            ),
+          },
+        ]
+      : selections
     const where = resolveCallback(config.where, table)?.getSQL()
     const order = (resolveCallback(config.orderBy, table) ?? []).map((o) => o.getSQL())
+    const from = through
+      ? sql`${table} INNER JOIN ${through.table} ON ${operators.and(
+          operators.eq(through.target, through.key),
+          tenantCondition(this.session, through.table),
+        )}`
+      : sql`${table}`
+    const partition = through ? through.source.getSQL() : restrict?.column
 
     const queryFor = (keys: unknown[] | undefined): SQL => {
       const conditions = operators.and(
@@ -163,20 +194,20 @@ export class RelationalQuery<TSchema, T extends AnyTable> {
       const orderSQL = order.length ? sql` ORDER BY ${sql.join(order)}` : sql``
       if (restrict && (config.limit !== undefined || config.offset !== undefined)) {
         // Per-parent limits: number the rows of each parent and keep a window of them.
-        const from = config.offset ?? 0
-        const to = config.limit === undefined ? undefined : from + config.limit
+        const first = config.offset ?? 0
+        const to = config.limit === undefined ? undefined : first + config.limit
         const bounds =
           to === undefined
-            ? sql`"__strata_rn" > ${from}`
-            : sql`"__strata_rn" > ${from} AND "__strata_rn" <= ${to}`
-        return sql`SELECT * FROM (SELECT ${selectionSQL(selections)}, ROW_NUMBER() OVER (PARTITION BY ${restrict.column}${orderSQL}) AS "__strata_rn" FROM ${table}${whereSQL}) AS "__strata_sub" WHERE ${bounds}`
+            ? sql`"__strata_rn" > ${first}`
+            : sql`"__strata_rn" > ${first} AND "__strata_rn" <= ${to}`
+        return sql`SELECT * FROM (SELECT ${selectionSQL(allSelections)}, ROW_NUMBER() OVER (PARTITION BY ${partition!}${orderSQL}) AS "__strata_rn" FROM ${from}${whereSQL}) AS "__strata_sub" WHERE ${bounds} ORDER BY "__strata_rn"`
       }
       let limitSQL = sql``
       if (config.limit !== undefined) limitSQL = sql` LIMIT ${config.limit}`
       if (config.offset !== undefined) {
         limitSQL = sql`${config.limit === undefined && dialect.name === "sqlite" ? sql` LIMIT -1` : limitSQL} OFFSET ${config.offset}`
       }
-      return sql`SELECT ${selectionSQL(selections)} FROM ${table}${whereSQL}${orderSQL}${limitSQL}`
+      return sql`SELECT ${selectionSQL(allSelections)} FROM ${from}${whereSQL}${orderSQL}${limitSQL}`
     }
 
     const statements: SQL[] = []
@@ -189,7 +220,7 @@ export class RelationalQuery<TSchema, T extends AnyTable> {
     const results = await Promise.all(
       statements.map((s) => this.session.driver.execute(s.compile(dialect))),
     )
-    const rows = results.flatMap((r) => decodeRows(r.rows, selections, dialect, new Set()))
+    const rows = results.flatMap((r) => decodeRows(r.rows, allSelections, dialect, new Set()))
 
     const relations = this.relationsFor(table)
     for (const [name, sub] of Object.entries(config.with ?? {})) {
@@ -209,12 +240,29 @@ export class RelationalQuery<TSchema, T extends AnyTable> {
       ].filter((k) => k !== null)
       const subConfig: LooseConfig = sub === true ? {} : (sub as LooseConfig)
       if (!isTable(relation.target)) throw new StrataError(`relation ${name} has no target table`)
+      const via = resolved.through
       const related = keys.length
-        ? await this.load(relation.target, subConfig, { column: target.getSQL(), keys })
+        ? await this.load(
+            relation.target,
+            subConfig,
+            via
+              ? {
+                  column: via.source[0]!.getSQL(),
+                  keys,
+                  through: {
+                    table: via.table,
+                    source: via.source[0]!,
+                    target: via.target[0]!,
+                    key: target,
+                  },
+                }
+              : { column: target.getSQL(), keys },
+          )
         : []
       const groups = new Map<string, Record<string, unknown>[]>()
       for (const r of related) {
-        const k = keyOf(r[target.key])
+        const k = keyOf(via ? r[PARENT] : r[target.key])
+        if (via) delete r[PARENT]
         const list = groups.get(k)
         if (list) list.push(r)
         else groups.set(k, [r])
@@ -228,3 +276,6 @@ export class RelationalQuery<TSchema, T extends AnyTable> {
     return rows
   }
 }
+
+/** The parent key of rows loaded through a join table (removed before they are returned). */
+const PARENT = "__strata_parent"

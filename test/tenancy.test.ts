@@ -6,6 +6,7 @@ import {
   integer,
   nodePostgresDriver,
   openSqlite,
+  primaryKey,
   relations,
   sql,
   StrataError,
@@ -40,13 +41,48 @@ const comments = table(
   },
   (t) => [tenant(t.orgId)],
 )
+/** A name is unique across tenants, so an upsert can hit another tenant's row. */
+const labels = table(
+  "labels",
+  {
+    id: integer().primaryKey().identity(),
+    orgId: integer().notNull(),
+    name: text().notNull().unique(),
+    uses: integer().notNull().default(0),
+  },
+  (t) => [tenant(t.orgId)],
+)
+const noteLabels = table(
+  "note_labels",
+  {
+    noteId: integer()
+      .notNull()
+      .references(() => notes.id, { onDelete: "cascade" }),
+    labelId: integer()
+      .notNull()
+      .references(() => labels.id, { onDelete: "cascade" }),
+    orgId: integer().notNull(),
+  },
+  (t) => [primaryKey(t.noteId, t.labelId), tenant(t.orgId)],
+)
 /** Not tenant-scoped: shared by every tenant. */
 const plans = table("plans", { id: integer().primaryKey().identity(), name: text().notNull() })
-const notesRelations = relations(notes, ({ many }) => ({ comments: many(comments) }))
+const notesRelations = relations(notes, ({ many }) => ({
+  comments: many(comments),
+  labels: many(labels, { through: noteLabels }),
+}))
 const commentsRelations = relations(comments, ({ one }) => ({
   note: one(notes, { fields: [comments.noteId], references: [notes.id] }),
 }))
-const schema = { notes, comments, plans, notesRelations, commentsRelations }
+const schema = {
+  notes,
+  comments,
+  plans,
+  labels,
+  noteLabels,
+  notesRelations,
+  commentsRelations,
+}
 
 /** The same tenancy rules on both dialects: Strata scopes every query by the tenant column. */
 function tenancySuite(open: () => Promise<{ db: Database<typeof schema>; admin: Driver }>) {
@@ -66,6 +102,12 @@ function tenancySuite(open: () => Promise<{ db: Database<typeof schema>; admin: 
         params: [],
       },
       { sql: "INSERT INTO plans (name) VALUES ('free')", params: [] },
+      { sql: "INSERT INTO labels (org_id, name) VALUES (1, 'l1'), (2, 'l2')", params: [] },
+      // The second row points tenant 1's note at tenant 2's label: it must not leak.
+      {
+        sql: "INSERT INTO note_labels (note_id, label_id, org_id) VALUES (1, 1, 1), (1, 2, 1), (3, 2, 2)",
+        params: [],
+      },
     ])
   })
 
@@ -88,12 +130,68 @@ function tenancySuite(open: () => Promise<{ db: Database<typeof schema>; admin: 
         ["a1", ["c-a1"]],
         ["a2", []],
       ])
+      // Many-to-many: the join table and the target are both scoped.
+      const labelled = await t.query.notes.findMany({
+        columns: { body: true },
+        orderBy: (n, { asc }) => [asc(n.id)],
+        with: { labels: { columns: { name: true } } },
+      })
+      expect(labelled).toEqual([
+        { body: "a1", labels: [{ name: "l1" }] },
+        { body: "a2", labels: [] },
+      ])
+      const viaJoin = await t
+        .select({ note: notes.body, label: labels.name })
+        .from(notes)
+        .innerJoin(noteLabels, eq(noteLabels.noteId, notes.id))
+        .innerJoin(labels, eq(labels.id, noteLabels.labelId))
+      expect(viaJoin).toEqual([{ note: "a1", label: "l1" }])
       // Tables without a tenant column stay shared.
       expect(await t.select({ name: plans.name }).from(plans)).toEqual([{ name: "free" }])
     })
     await db.withTenant(2, async (t) => {
       expect(await t.query.notes.findFirst({ columns: { body: true } })).toEqual({ body: "b1" })
     })
+  })
+
+  test("upserts update rows of the tenant only", async () => {
+    await db.withTenant(1, async (t) => {
+      const [own] = await t
+        .insert(labels)
+        .values({ name: "l1" } as InferInsert<typeof labels>)
+        .onConflictDoUpdate({ target: labels.name, set: { uses: sql`${labels.uses} + 1` } })
+        .returning({ name: labels.name, uses: labels.uses, orgId: labels.orgId })
+      expect(own).toEqual({ name: "l1", uses: 1, orgId: 1 })
+      expect(() =>
+        t
+          .insert(labels)
+          .values({ name: "l1" } as InferInsert<typeof labels>)
+          .onConflictDoUpdate({ target: labels.name, set: { orgId: 2 } })
+          .toSQL(),
+      ).toThrow(/another tenant/)
+    })
+    // On PostgreSQL the refused upsert aborts its transaction: its own withTenant.
+    await db.withTenant(1, async (t) => {
+      const foreign = t
+        .insert(labels)
+        .values({ name: "l2" } as InferInsert<typeof labels>)
+        .onConflictDoUpdate({ target: labels.name, set: { uses: 99 } })
+        .returning()
+      if (t.dialect.name === "postgres") {
+        // Row-level security refuses to touch the other tenant's row.
+        await expect(foreign).rejects.toMatchObject({ code: "42501" })
+      } else {
+        expect(await foreign).toEqual([])
+      }
+    })
+    const uses = await admin.execute({
+      sql: "SELECT name, uses FROM labels ORDER BY name",
+      params: [],
+    })
+    expect(uses.rows.map(([n, u]) => [n, Number(u)])).toEqual([
+      ["l1", 1],
+      ["l2", 0],
+    ])
   })
 
   test("writes stay inside the tenant", async () => {

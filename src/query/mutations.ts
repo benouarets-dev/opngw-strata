@@ -1,12 +1,16 @@
 import type { AnyColumn } from "../columns.js"
 import { StrataError } from "../errors.js"
+import { generate } from "../generators.js"
 import type { Session } from "../session.js"
 import { Identifier, isSQLWrapper, Param, SQL, sql, type SQLWrapper } from "../sql.js"
 import { tableMeta, type AnyTable, type InferInsert, type InferSelect } from "../table.js"
 import { QueryBuilder, queryResult, type Built, type QueryResult } from "./builder.js"
+import { and } from "../operators.js"
 import {
   decodeRows,
+  requireColumnsOf,
   tableSelections,
+  tenantCondition,
   withTenant,
   type FieldsResult,
   type SelectFields,
@@ -105,27 +109,43 @@ export class InsertQuery<T extends AnyTable, TResult> extends QueryBuilder<TResu
     super(session)
   }
 
+  /** The conflict target: columns of this table (a primary key or a unique constraint/index). */
+  private target(target: AnyColumn | AnyColumn[] | undefined, what: string): AnyColumn[] {
+    const columns = target === undefined ? [] : Array.isArray(target) ? target : [target]
+    requireColumnsOf(this.table, columns, what)
+    return columns
+  }
+
+  /** `ON CONFLICT [(target)] DO NOTHING`: a conflicting row is kept and not returned. */
   onConflictDoNothing(options: { target?: AnyColumn | AnyColumn[] } = {}): this {
-    const target =
-      options.target === undefined
-        ? []
-        : Array.isArray(options.target)
-          ? options.target
-          : [options.target]
+    const target = this.target(options.target, "onConflictDoNothing")
     this.conflict = target.length
       ? sql` ON CONFLICT (${sql.join(target.map(bare))}) DO NOTHING`
       : sql` ON CONFLICT DO NOTHING`
     return this
   }
 
+  /**
+   * `ON CONFLICT (target) DO UPDATE SET …`: the target is a primary key or the columns of a
+   * unique constraint or index; `excluded(column)` is the value the insert proposed. Inside
+   * `withTenant` only a row of the tenant is updated: on SQLite a conflict with another tenant's
+   * row leaves it alone (nothing is returned), on PostgreSQL row-level security raises an error.
+   */
   onConflictDoUpdate(options: {
     target: AnyColumn | AnyColumn[]
     set: UpdateSet<T>
     where?: SQLWrapper
   }): this {
-    const target = Array.isArray(options.target) ? options.target : [options.target]
-    const where = options.where ? sql` WHERE ${options.where}` : sql``
-    this.conflict = sql` ON CONFLICT (${sql.join(target.map(bare))}) DO UPDATE SET ${assignments(this.table, options.set)}${where}`
+    const target = this.target(options.target, "onConflictDoUpdate")
+    if (target.length === 0) throw new StrataError("onConflictDoUpdate needs a target")
+    const t = tableMeta(this.table).tenant
+    const moved = t ? (options.set as Record<string, unknown>)[t.column.key] : undefined
+    if (t && this.session.tenant && moved !== undefined && moved !== this.session.tenant.id)
+      throw new StrataError(
+        `table ${tableMeta(this.table).name}: cannot move rows to another tenant`,
+      )
+    const where = and(options.where?.getSQL(), tenantCondition(this.session, this.table))
+    this.conflict = sql` ON CONFLICT (${sql.join(target.map(bare))}) DO UPDATE SET ${assignments(this.table, options.set)}${where ? sql` WHERE ${where}` : sql``}`
     return this
   }
 
@@ -147,6 +167,7 @@ export class InsertQuery<T extends AnyTable, TResult> extends QueryBuilder<TResu
       for (const [key, column] of Object.entries(meta.columns)) {
         if (row[key] !== undefined) continue
         if (column.def.defaultFn) row[key] = column.def.defaultFn()
+        else if (column.def.generator) row[key] = generate(column.def.generator)
         else if (column.def.defaultRandom && dialect.name === "sqlite")
           row[key] = crypto.randomUUID()
       }

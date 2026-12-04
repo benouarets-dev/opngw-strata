@@ -1,7 +1,9 @@
 import type { AnyColumn, ColumnDef } from "../columns.js"
 import type { DialectName } from "../dialect.js"
 import { StrataError } from "../errors.js"
+import type { GeneratorName } from "../generators.js"
 import { schemaTables, snapshotSchema } from "../migrate/snapshot.js"
+import { Relations, resolveRelation } from "../relations.js"
 import { primaryKeyColumns, tableMeta, type AnyTable } from "../table.js"
 
 /** Import path of the Go runtime (a package of the opngw Go SDK module). */
@@ -86,6 +88,23 @@ interface GoColumn {
   /** Whether an insert may leave the column out. */
   optional: boolean
   kind: string
+  /** A user type of a JSON column (goType). */
+  custom: boolean
+}
+
+interface GoRelation {
+  name: string
+  field: string
+  many: boolean
+  target: GoTable
+  sourceColumn: number
+  targetColumn: number
+  through?: { table: GoTable; source: number; target: number }
+}
+
+interface GoTarget {
+  name: string
+  columns: number[]
 }
 
 interface GoEnum {
@@ -103,6 +122,29 @@ interface GoTable {
   key: { type: string; columns: GoColumn[]; composite: boolean } | undefined
   tenant: GoColumn | undefined
   dialect: DialectName | undefined
+  relations: GoRelation[]
+  targets: GoTarget[]
+}
+
+const GENERATORS: Record<GeneratorName, string> = {
+  uuid: "strata.GenerateUUID",
+  uuidv7: "strata.GenerateUUIDv7",
+  ulid: "strata.GenerateULID",
+  nanoid: "strata.GenerateNanoID",
+  now: "strata.GenerateNow",
+}
+
+/** The package qualifier a Go type expression uses (`model` in `[]model.Item`). */
+function qualifier(type: string): string | undefined {
+  return /(?:^|[^A-Za-z0-9_.])([A-Za-z_][A-Za-z0-9_]*)\.[A-Za-z_]/.exec(type)?.[1]
+}
+
+/** The name a package gets by default: the last path element without a /vN suffix. */
+function packageOf(path: string): string {
+  const parts = path.split("/")
+  let last = parts[parts.length - 1]!
+  if (/^v[0-9]+$/.test(last) && parts.length > 1) last = parts[parts.length - 2]!
+  return last.replace(/^go-/, "").replace(/[-.]/g, "_")
 }
 
 function kindConst(def: ColumnDef): string {
@@ -152,7 +194,9 @@ export function generateGo(schema: Record<string, unknown>, options: GoOptions):
       )
     taken.set(name, what)
   }
-  for (const reserved of ["Queries", "New", "tenantSettings"]) claim(reserved, "the runtime")
+  for (const reserved of ["Queries", "New", "tenantSettings", "Batch"])
+    claim(reserved, "the runtime")
+  const imports = new Map<string, string | undefined>()
 
   const enums: GoEnum[] = []
   const pgEnums = new Map<string, GoEnum>()
@@ -164,7 +208,7 @@ export function generateGo(schema: Record<string, unknown>, options: GoOptions):
     const row = options.names?.[meta.name] ?? rowName(meta.name)
     if (!/^[A-Z][A-Za-z0-9]*$/.test(row))
       throw new StrataError(`go.names: ${row} is not an exported Go name`)
-    if (["DB", "WithTenant", "Transaction"].includes(plural))
+    if (["DB", "WithTenant", "Transaction", "Batch"].includes(plural))
       throw new StrataError(`table ${meta.name}: ${plural} is a method of Queries`)
     claim(row, `the rows of ${meta.name}`)
     claim(`${row}Insert`, `the inserts of ${meta.name}`)
@@ -236,7 +280,21 @@ export function generateGo(schema: Record<string, unknown>, options: GoOptions):
           break
         case "json":
         case "jsonb":
-          base = "json.RawMessage"
+          base = def.go?.type ?? "json.RawMessage"
+          if (def.go) {
+            const q = qualifier(def.go.type)
+            if (def.go.import) {
+              if (!q)
+                throw new StrataError(
+                  `${meta.name}.${column.name}: goType ${def.go.type} names no package of ${def.go.import}`,
+                )
+              const name = q === packageOf(def.go.import) ? undefined : q
+              const known = imports.get(def.go.import)
+              if (imports.has(def.go.import) && known !== name)
+                throw new StrataError(`${def.go.import} is imported under two names`)
+              imports.set(def.go.import, name)
+            }
+          }
           break
         case "blob":
           base = "[]byte"
@@ -252,9 +310,14 @@ export function generateGo(schema: Record<string, unknown>, options: GoOptions):
           )
         base = `[]${base}`
       }
-      const rowType = def.notNull || isSlice(base) ? base : `*${base}`
+      const custom = !!def.go
+      const rowType = def.notNull || (!custom && isSlice(base)) ? base : `*${base}`
       const hasDefault =
-        def.default !== undefined || !!def.defaultNow || !!def.defaultRandom || def.identity
+        def.default !== undefined ||
+        !!def.defaultNow ||
+        !!def.defaultRandom ||
+        !!def.generator ||
+        def.identity
       const isTenant = meta.tenant?.column === column
       columns.push({
         column,
@@ -263,6 +326,7 @@ export function generateGo(schema: Record<string, unknown>, options: GoOptions):
         row: rowType,
         optional: !def.notNull || hasDefault || isTenant,
         kind: def.kind,
+        custom,
       })
     }
     const pkColumns = primaryKeyColumns(table)
@@ -284,7 +348,85 @@ export function generateGo(schema: Record<string, unknown>, options: GoOptions):
       key,
       tenant,
       dialect: meta.dialect,
+      relations: [],
+      targets: [],
     })
+  }
+
+  // Conflict targets for upserts: the primary key, unique columns, constraints and indexes.
+  for (const t of goTables) {
+    const meta = tableMeta(t.table)
+    const index = (c: AnyColumn) => t.columns.findIndex((g) => g.column === c)
+    const sets: AnyColumn[][] = []
+    const pk = primaryKeyColumns(t.table)
+    if (pk.length) sets.push(pk)
+    for (const c of Object.values(meta.columns)) if (c.def.unique) sets.push([c])
+    for (const u of meta.uniques) sets.push(u.columns)
+    for (const i of meta.indexes) if (i.unique && !i.where) sets.push(i.columns)
+    const seen = new Set<string>()
+    for (const set of sets) {
+      const columns = set.map(index)
+      if (columns.some((i) => i < 0)) continue
+      const id = columns.join(",")
+      if (seen.has(id)) continue
+      seen.add(id)
+      const name = `${t.plural}On${columns.map((i) => t.columns[i]!.field).join("")}`
+      claim(name, `a conflict target of ${t.name}`)
+      t.targets.push({ name, columns })
+    }
+  }
+
+  // Relations (relations() in the schema), single-column keys like relational queries.
+  const allRelations = Object.values(schema).filter((v): v is Relations => v instanceof Relations)
+  const byName = new Map(goTables.map((t) => [t.name, t]))
+  for (const t of goTables) {
+    const declared = new Map<string, Relations["config"][string]>()
+    for (const r of allRelations)
+      if (tableMeta(r.table).name === t.name)
+        for (const [k, v] of Object.entries(r.config)) declared.set(k, v)
+    for (const name of [...declared.keys()].sort()) {
+      const relation = declared.get(name)!
+      const resolved = resolveRelation(t.table, name, relation, allRelations)
+      if (resolved.sourceColumns.length !== 1 || resolved.targetColumns.length !== 1) continue
+      const target = byName.get(tableMeta(relation.target).name)
+      if (!target)
+        throw new StrataError(
+          `relation ${t.name}.${name}: ${tableMeta(relation.target).name} is not in the schema`,
+        )
+      const col = (g: GoTable, c: AnyColumn) => g.columns.findIndex((x) => x.column === c)
+      const field = goName(name)
+      const goRelation: GoRelation = {
+        name,
+        field,
+        many: relation.kind === "many",
+        target,
+        sourceColumn: col(t, resolved.sourceColumns[0]!),
+        targetColumn: col(target, resolved.targetColumns[0]!),
+      }
+      if (resolved.through) {
+        const through = byName.get(tableMeta(resolved.through.table).name)
+        if (!through)
+          throw new StrataError(
+            `relation ${t.name}.${name}: ${tableMeta(resolved.through.table).name} is not in the schema`,
+          )
+        goRelation.through = {
+          table: through,
+          source: col(through, resolved.through.source[0]!),
+          target: col(through, resolved.through.target[0]!),
+        }
+      }
+      claim(`rel${t.plural}${field}`, `the relation ${t.name}.${name}`)
+      t.relations.push(goRelation)
+    }
+    if (t.relations.length) {
+      if (t.columns.some((c) => c.field === "With"))
+        throw new StrataError(
+          `table ${t.name}: a column is named With in Go, as the relations field`,
+        )
+      claim(`${t.row}With`, `the loaded relations of ${t.name}`)
+      claim(`${t.plural}Relations`, `the relations of ${t.name}`)
+      claim(`${t.plural}Rel`, `the relations of ${t.name}`)
+    }
   }
 
   const all = [...[...pgEnums.values()].sort((a, b) => (a.type < b.type ? -1 : 1)), ...enums]
@@ -299,9 +441,19 @@ export function generateGo(schema: Record<string, unknown>, options: GoOptions):
   }
 
   const kinds = new Set(goTables.flatMap((t) => t.columns.map((c) => c.kind)))
-  const imports = ["context"]
-  if (kinds.has("json") || kinds.has("jsonb")) imports.push("encoding/json")
-  if (kinds.has("timestamp")) imports.push("time")
+  imports.set("context", undefined)
+  if (goTables.some((t) => t.columns.some((c) => c.base === "json.RawMessage")))
+    imports.set("encoding/json", undefined)
+  if (kinds.has("timestamp")) imports.set("time", undefined)
+  imports.set(GO_RUNTIME, undefined)
+  const isStd = (path: string) => !path.split("/")[0]!.includes(".")
+  const spec = (path: string) => {
+    const name = imports.get(path)
+    return name ? `${name} ${quote(path)}` : quote(path)
+  }
+  const paths = [...imports.keys()].sort()
+  const std = paths.filter(isStd)
+  const other = paths.filter((p) => !isStd(p))
 
   const out: string[] = []
   const line = (s = "") => out.push(s)
@@ -311,9 +463,9 @@ export function generateGo(schema: Record<string, unknown>, options: GoOptions):
   line(`package ${options.package}`)
   line()
   line("import (")
-  for (const i of imports) line(`\t${quote(i)}`)
+  for (const i of std) line(`\t${spec(i)}`)
   line()
-  line(`\t${quote(GO_RUNTIME)}`)
+  for (const i of other) line(`\t${spec(i)}`)
   line(")")
 
   for (const e of all) {
@@ -373,6 +525,29 @@ export function generateGo(schema: Record<string, unknown>, options: GoOptions):
   line("\t})")
   line("}")
   line()
+  line("// Batch queues statements of the schema's tables and runs them atomically: on the SQLite")
+  line("// binding as one request (one transaction), on database/sql in a transaction.")
+  line("type Batch struct {")
+  for (const l of aligned([
+    ["b", "*strata.Batch"],
+    ...goTables.map((t): [string, string] => [t.plural, `strata.BatchTable[${tableTypes(t)}]`]),
+  ]))
+    line(`\t${l}`)
+  line("}")
+  line()
+  line("// Batch returns an empty batch on the queries' database: queue statements, Run it, then")
+  line("// read every result with its Pending.Get.")
+  line("func (q *Queries) Batch() *Batch {")
+  line("\tb := &Batch{b: q.db.Batch()}")
+  for (const t of goTables) line(`\tb.${t.plural} = q.${t.plural}.In(b.b)`)
+  line("\treturn b")
+  line("}")
+  line()
+  line("// Run runs the queued statements (strata.Batch.Run).")
+  line("func (b *Batch) Run(ctx context.Context) error {")
+  line("\treturn b.b.Run(ctx)")
+  line("}")
+  line()
   line("// Transaction runs fn in a transaction (strata.DB.Transaction; the SQLite binding has")
   line("// none: strata.ErrUnsupported).")
   line("func (q *Queries) Transaction(ctx context.Context, fn func(q *Queries) error) error {")
@@ -415,6 +590,7 @@ function columnDef(t: GoTable, c: GoColumn, keyPosition: number): string {
   if (def.identity) parts.push("Identity: true")
   if (def.default !== undefined || def.defaultNow || def.defaultRandom) parts.push("Default: true")
   if (def.defaultRandom) parts.push("DefaultRandom: true")
+  if (def.generator) parts.push(`Generate: ${GENERATORS[def.generator]}`)
   if (t.tenant === c) parts.push(`Tenant: ${quote(tableMeta(t.table).tenant!.setting)}`)
   return `{${parts.join(", ")}}`
 }
@@ -426,10 +602,9 @@ function emitTable(t: GoTable, line: (s?: string) => void): void {
   line()
   line(`// ${row} is a row of the table "${name}".`)
   line(`type ${row} struct {`)
-  for (const l of aligned(
-    t.columns.map((c) => [c.field, c.row, `\`json:${quote(c.column.key)}\``]),
-  ))
-    line(`\t${l}`)
+  const rowFields = t.columns.map((c) => [c.field, c.row, `\`json:${quote(c.column.key)}\``])
+  if (t.relations.length) rowFields.push(["With", `*${row}With`, '`json:"with,omitempty"`'])
+  for (const l of aligned(rowFields)) line(`\t${l}`)
   line("}")
 
   line()
@@ -513,4 +688,65 @@ function emitTable(t: GoTable, line: (s?: string) => void): void {
     line("\t},")
   }
   line(")")
+
+  if (t.targets.length) {
+    line()
+    line(`// Conflict targets of "${name}" for Upsert: its primary key and unique columns.`)
+    line("var (")
+    for (const l of aligned(
+      t.targets.map((g) => [
+        g.name,
+        `= strata.NewTarget[${row}, ${row}Update](spec${plural}.Def(), ${g.columns.join(", ")})`,
+      ]),
+    ))
+      line(`\t${l}`)
+    line(")")
+  }
+
+  if (!t.relations.length) return
+  line()
+  line(`// ${row}With holds the relations of "${name}" that With loaded (${plural}Rel).`)
+  line(`type ${row}With struct {`)
+  for (const l of aligned(
+    t.relations.map((r) => [
+      r.field,
+      r.many ? `[]${r.target.row}` : `*${r.target.row}`,
+      `\`json:${quote(r.name)}\``,
+    ]),
+  ))
+    line(`\t${l}`)
+  line("}")
+  line()
+  line(`// ${plural}Relations are the relations of "${name}": With loads them (List, First, Get,`)
+  line("// Page), strata.Query.JoinRel joins them.")
+  line(`type ${plural}Relations struct {`)
+  for (const l of aligned(
+    t.relations.map((r) => [r.field, `strata.${r.many ? "Many" : "One"}[${row}, ${r.target.row}]`]),
+  ))
+    line(`\t${l}`)
+  line("}")
+  line()
+  line(`// ${plural}Rel holds the relations of "${name}".`)
+  line(
+    `var ${plural}Rel = ${plural}Relations{${t.relations.map((r) => `rel${plural}${r.field}`).join(", ")}}`,
+  )
+  for (const r of t.relations) {
+    const target = r.target
+    const def = r.through
+      ? `strata.RelThrough(${quote(r.name)}, spec${plural}.Def(), ${r.sourceColumn}, spec${r.through.table.plural}.Def(), ${r.through.source}, ${r.through.target}, spec${target.plural}.Def(), ${r.targetColumn})`
+      : `strata.Rel(${quote(r.name)}, spec${plural}.Def(), ${r.sourceColumn}, spec${target.plural}.Def(), ${r.targetColumn})`
+    const kind = r.many ? "Many" : "One"
+    const field = r.many ? `*[]${target.row}` : `**${target.row}`
+    line()
+    line(`var rel${plural}${r.field} = strata.New${kind}(`)
+    line(`\t${def},`)
+    line(`\tspec${target.plural},`)
+    line(`\tfunc(r *${row}) ${field} {`)
+    line("\t\tif r.With == nil {")
+    line(`\t\t\tr.With = new(${row}With)`)
+    line("\t\t}")
+    line(`\t\treturn &r.With.${r.field}`)
+    line("\t},")
+    line(")")
+  }
 }
