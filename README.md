@@ -2,7 +2,11 @@
 
 Strata is the ORM of [opngw](https://opngw.com): the schema as TypeScript code, typed queries with
 inferred result types, relational queries without N+1, and SQL migrations generated from the schema. It speaks SQLite
-and PostgreSQL (with pgvector) and runs on any driver that implements a small interface.
+and PostgreSQL (with pgvector) and runs on any driver that implements a small interface; Go services get typed code
+from the same schema.
+
+**Documentation: [strata.opngw.com](https://strata.opngw.com)** (built from [`docs/`](docs/)). opngw itself is
+documented at [developers.opngw.com](https://developers.opngw.com).
 
 ```sh
 pnpm add @opngw/strata
@@ -45,137 +49,67 @@ const withOrders = await db.query.customers.findMany({ with: { orders: true } })
   `vector(n)`); `pgTable`/`sqliteTable` pin a table to one dialect.
 - Indexes (including `.using("hnsw").ops("vector_cosine_ops").with({ m: 16 })`), composite primary
   keys, unique constraints, foreign keys, checks, row-level security policies and tenant columns.
-- `select` with joins, grouping and `having`; `insert` with upsert; `update`; `delete`; `returning`
+- Relations: `one`, `many` and many-to-many `many(target, { through: joinTable })`, loaded by
+  `db.query.<table>.findMany({ with })` in one query per level.
+- Defaults: database defaults, portable generators `defaultGenerator("uuid" | "uuidv7" | "ulid" |
+"nanoid" | "now")` that TypeScript and Go both run, and `$defaultFn` for TypeScript-only code.
+- `select` with joins, grouping and `having`; `insert` with upsert (`onConflictDoUpdate` /
+  `onConflictDoNothing` on a primary key or unique index); `update`; `delete`; `returning`
   everywhere; the `sql` tag with bound parameters; `l2Distance`, `cosineDistance`, `innerProduct`.
 - `db.batch([...])` is atomic; `db.transaction(fn)` where the driver has interactive transactions
   (nested ones are savepoints on PostgreSQL).
 - `db.withTenant(id, fn)` scopes every query on tables with `tenant(t.orgId)`: reads, joins and
-  relational queries are filtered, inserts get the column filled in, and writes to another tenant
-  throw. On PostgreSQL `fn` runs in a transaction with `set_config('app.tenant_id', id, true)`, so
+  relational queries (many-to-many join tables included) are filtered, inserts get the column
+  filled in, upserts update only the tenant's rows, and writes to another tenant throw. On PostgreSQL `fn` runs in a transaction with `set_config('app.tenant_id', id, true)`, so
   the row-level security policy from the migrations applies too. The insert type still lists the
   tenant column as required; pass it, or leave it out with a cast until a tenant-aware type lands.
 
-## Drivers
+## Drivers, migrations, Go
 
-Strata depends on no database client. A driver is the `Driver` interface (`execute`, `batch`,
-`transaction`); Strata ships these:
-
-| Driver                                      | Database                                     | Transactions                           |
-| ------------------------------------------- | -------------------------------------------- | -------------------------------------- |
-| `openSqlite(path)` / `nodeSqliteDriver(db)` | `node:sqlite` (Node 22.12+)                  | interactive                            |
-| `bindingDriver(env.cache)`                  | SQLite binding of `@opngw/sdk` on opngw      | `batch` only                           |
-| `nodePostgresDriver(pool)`                  | PostgreSQL through a node-postgres `Pool`    | interactive, nested ones as savepoints |
-| `nodePostgresClientDriver(client)`          | PostgreSQL through one connected `pg.Client` | interactive, calls serialized          |
-
-`bindingDriver` takes anything with the `execute()` method of the SDK's SQLite binding, so
-`@opngw/sdk` is an **optional peer dependency**: install it next to Strata when the app runs on
-opngw. `pg` is an optional peer as well: the PostgreSQL drivers take your pool or client.
-
-```ts
-import { env } from "@opngw/sdk"
-import { bindingDriver, createDb } from "@opngw/strata"
-import * as schema from "./schema"
-
-const db = createDb(bindingDriver(env.cache), { schema })
-```
-
-```ts
-import pg from "pg"
-import { env } from "@opngw/sdk"
-import { createDb, nodePostgresDriver } from "@opngw/strata"
-
-const pool = new pg.Pool({ connectionString: (await env.db.info()).connectionString })
-const db = createDb(nodePostgresDriver(pool), { schema })
-```
-
-On PostgreSQL, `bigint` columns come back as numbers (or as `bigint` with `{ mode: "bigint" }`),
-`bytea` as `Uint8Array` and `vector` as `number[]`. Raw `sql` aggregates such as `count(*)` arrive
-as strings unless mapped: ``sql<number>`count(*)`.mapWith(Number)``.
-
-## Migrations
-
-The schema is the source of truth. `strata generate` compares it with the snapshot of the last
-migration and writes the next numbered SQL file; `strata migrate` applies the pending files.
-
-```ts
-// strata.config.ts
-import { env } from "@opngw/sdk"
-import { bindingDriver } from "@opngw/strata"
-import { defineConfig } from "@opngw/strata/migrate"
-
-export default defineConfig({
-  dialect: "sqlite", // or "postgres"
-  schema: "./src/db/schema.ts", // or the module itself
-  out: "./migrations", // SQL files and snapshot.json, both committed
-  driver: () => bindingDriver(env.cache), // for `strata migrate`
-})
-```
-
-```sh
-strata generate --name add_profiles   # migrations/0002_add_profiles.sql
-strata check                          # exit 1 when the schema has changes without a migration
-strata migrate                        # apply pending migrations
-strata migrate --allow-destructive    # also those that drop tables or columns or change types
-```
-
-- **Files** are plain SQL, statements separated by `-- strata:break`. Review them and edit them
-  where needed (renames show up as a drop and an add); once applied, a file must not change: its
-  SHA-256 is recorded in `strata_migrations`.
-- **Destructive** migrations (dropped tables or columns, changed column types) start with
-  `-- strata:destructive <reason>`; `migrate` refuses them without `--allow-destructive`.
-- **PostgreSQL:** every migration runs in its own transaction under `pg_advisory_xact_lock`, so
-  parallel deploys apply each one once. Covers `CREATE EXTENSION IF NOT EXISTS vector` for vector
-  columns, `pgEnum` types (new values with `ALTER TYPE … ADD VALUE`; removing values needs a
-  hand-written migration), indexes with `USING`, operator classes and `WITH`, row-level security
-  (`ENABLE`/`FORCE`) and policies, and in-place `ALTER TABLE` for columns and constraints.
-- **SQLite:** every migration is one batch, so one request and one transaction on the opngw SQLite
-  binding. New columns use `ALTER TABLE … ADD COLUMN` where SQLite allows it; other changes rebuild
-  the table (new table, copy, swap), marked `-- strata:foreign-keys-off` so the copy does not
-  trigger `ON DELETE` actions. Foreign keys are checked after the rebuild. `PRAGMA foreign_keys` is
-  per connection: on the binding the rebuild relies on the database node running the batch on the
-  connection that got the pragma.
-- **Tenancy:** `tenant(t.orgId)` adds the policy `<table>_tenant_isolation`
-  (`org_id = NULLIF(current_setting('app.tenant_id', true), '')::<type>`) and forces row-level
-  security, so the table owner is bound to it as well; `db.withTenant(id, fn)` sets the setting.
-  Outside `withTenant` an application role sees no rows of tenant tables; superusers and roles
-  with `BYPASSRLS` skip policies (use them for admin work only).
-- In code: `generateMigration`, `readMigrations`, `migrate(driver, migrations, options)` and, for
-  tests and prototypes without files, `createSchema(driver, schema)` from `@opngw/strata/migrate`.
-
-## Go
-
-Go services use the same schema: `strata generate go` writes typed Go code for the Strata runtime
-of the opngw Go SDK (`github.com/benouarets-dev/opngw-sdk/strata`), on the SDK's SQLite binding
-or on `database/sql` with PostgreSQL (pgx) or SQLite.
-
-```sh
-strata generate go --out ./db --package db   # db/strata_gen.go: rows, typed columns, Queries
-strata generate go --check                   # exit 1 when the file is not up to date
-```
+- **Drivers:** `openSqlite` / `nodeSqliteDriver` (`node:sqlite`), `bindingDriver(env.cache)` (the
+  SQLite binding of `@opngw/sdk`, an optional peer: `batch` only, no interactive transactions),
+  `nodePostgresDriver(pool)` and `nodePostgresClientDriver(client)` (`pg`, an optional peer).
+  See [Drivers](docs/get-started/drivers.md).
+- **Migrations:** `strata generate` writes the next numbered SQL file from the schema,
+  `strata check` fails on changes without a migration, `strata migrate` applies them (destructive
+  ones only with `--allow-destructive`). See [Migrations](docs/migrations/index.md).
+- **Go:** `strata generate go --out ./db --package db` writes typed Go code for the Strata runtime
+  of the opngw Go SDK (`github.com/benouarets-dev/opngw-sdk/strata`), on the SQLite binding or
+  `database/sql` (PostgreSQL through pgx, or SQLite). See [Go code generation](docs/go/index.md).
 
 ```go
 q := db.New(strata.NewSQLite(cache)) // or strata.NewSQL(sqlDB, strata.Postgres)
 c, err := q.Customers.Insert(ctx, db.CustomerInsert{Name: "Ada"})
-rows, err := q.Customers.List(ctx, strata.Where(db.Customers.Name.Eq("Ada")), strata.Limit(20))
-page, err := q.Customers.Page(ctx, cursor, 20, strata.OrderBy(db.Customers.CreatedAt.Desc()))
+rows, err := q.Customers.List(ctx, strata.Where(db.Customers.Active.Eq(true)),
+	db.CustomersRel.Orders.With(strata.Limit(3), db.OrdersRel.Tags.With())) // relations, no N+1
+lines, err := strata.Select(ctx, strata.From(q.Customers).LeftJoinRel(db.CustomersRel.Orders),
+	func(r *Line) []strata.Field { return []strata.Field{db.Customers.Name.Into(&r.Name), db.Orders.ID.IntoPtr(&r.Order)} })
+tag, err := q.Tags.Upsert(ctx, db.TagInsert{Name: "red"}, db.TagsOnOrgIDName.DoUpdate(db.Tags.Uses))
+b := q.Batch() // one request, one transaction on the SQLite binding
+ada := b.Customers.Insert(db.CustomerInsert{Name: "Ada"})
+err = b.Run(ctx)
 err = q.WithTenant(ctx, orgID, func(q *db.Queries) error { … })
 ```
 
-A struct per table, insert and update types (`strata.Opt` for optional fields), keys (composite
-ones as a struct), `Get`/`First`/`List`/`Count`/`Page` (cursor)/`Insert`/`Update`/`Delete`, and
-tenancy like `db.withTenant`. Values are stored as the TypeScript side stores them. Type mapping,
-options and the reasons behind them: [docs/go.md](docs/go.md).
+JSON columns can have Go types of their own (`json().goType("model.Settings", "example.com/app/model")`);
+portable generators run in Go as in TypeScript. Type mapping and design: [Types and JSON columns](docs/go/types.md),
+[Design and tests](docs/go/design.md).
 
 ## Development
 
 ```sh
 pnpm install
-scripts/check.sh   # install, prettier, eslint, typecheck, tests, build, gitleaks
+scripts/check.sh        # install, prettier, eslint, typecheck, tests, build, docs, gitleaks
+scripts/check-docs.sh   # docs/ only: markdownlint, front matter, toc.yml, links
 pnpm test          # tests only
 ```
 
 - **PostgreSQL tests** run when `STRATA_TEST_PG_URL` is set (a server with pgvector), or when
   `~/.config/opngw-dev-pg-url` holds such a URL. Each run creates its own schema and drops it.
+- **Documentation** lives in [`docs/`](docs/) in the format of opngw's docs: area folders with a
+  `toc.yml` and an `index.md`, a root `toc.yml`, front matter (`title`, `description`, `updated`,
+  `audience`, `tags`) and no H1, images in `docs/assets/`, relative `.md` links. opngw-developers
+  builds strata.opngw.com from it.
 - **Go code generation** has golden files in `test/golden/go` (`UPDATE_GOLDEN=1 pnpm test`
   rewrites them). opngw-sdk runs a copy against real databases (`integration/testschema`);
   `STRATA_GO_SDK_PATH=../opngw-sdk pnpm test` checks that the copy is current and builds.

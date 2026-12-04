@@ -2,7 +2,14 @@ import js from "@eslint/js"
 import tseslint from "typescript-eslint"
 
 export default tseslint.config(
-  { ignores: ["**/dist/**", "**/node_modules/**"] },
+  {
+    ignores: [
+      "**/dist/**",
+      "**/node_modules/**",
+      // A copy of opngw-docs' scripts/check-content.mjs, kept in step with it, not linted here.
+      "scripts/check-docs-content.mjs",
+    ],
+  },
   js.configs.recommended,
   ...tseslint.configs.strictTypeChecked,
   {

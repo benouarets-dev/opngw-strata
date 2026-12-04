@@ -48,6 +48,9 @@ pnpm test
 step "build"
 pnpm build
 
+step "docs (docs/, strata.opngw.com)"
+scripts/check-docs.sh
+
 if command -v gitleaks >/dev/null 2>&1; then
   step "Secrets: gitleaks"
   # Committed history plus the working tree's sources (node_modules and builds left out).

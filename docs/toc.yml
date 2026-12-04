@@ -1,0 +1,16 @@
+items:
+  - name: Get started
+    href: get-started/
+    description: What Strata is, installing it, a first schema and the drivers for SQLite, the opngw binding and PostgreSQL.
+  - name: Schema
+    href: schema/
+    description: Tables and columns as TypeScript code, relations including many-to-many, defaults and tenancy.
+  - name: Queries
+    href: queries/
+    description: Typed selects and joins, relational queries, inserts, upserts, updates, batches and transactions.
+  - name: Migrations
+    href: migrations/
+    description: SQL migrations generated from the schema, applied with the strata CLI.
+  - name: Go
+    href: go/
+    description: Typed Go code from the same schema, with relations, joins, upserts, batches and tenancy.
