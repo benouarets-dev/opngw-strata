@@ -1,4 +1,7 @@
+import { mkdir, readFile, writeFile } from "node:fs/promises"
+import { basename, join, relative, resolve } from "node:path"
 import { parseArgs } from "node:util"
+import { generateGo, GO_FILE } from "./codegen/go.js"
 import { VERSION } from "./index.js"
 import { generateMigration, pendingChanges } from "./migrate/generate.js"
 import { loadConfig } from "./migrate/config.js"
@@ -11,6 +14,9 @@ Usage:
   strata generate [--name <name>]       write the next migration from the schema changes
   strata migrate [--allow-destructive]  apply pending migrations to the database
   strata check                          fail when the schema has changes without a migration
+  strata generate go [--out <dir>] [--package <name>] [--check]
+                                        write <dir>/${GO_FILE}: Go code for the schema
+                                        (--check: fail when the file is not up to date)
 
 Options:
   --config <path>   config file (default: strata.config.{ts,mts,js,mjs} in the current folder)
@@ -36,6 +42,9 @@ export async function main(
       options: {
         config: { type: "string" },
         name: { type: "string" },
+        out: { type: "string" },
+        package: { type: "string" },
+        check: { type: "boolean" },
         "allow-destructive": { type: "boolean" },
         help: { type: "boolean", short: "h" },
         version: { type: "boolean", short: "v" },
@@ -57,7 +66,39 @@ export async function main(
     return command || values.help ? 0 : 2
   }
   try {
-    const { config, schema, out } = await loadConfig(values.config, io.cwd)
+    const { config, schema, out, dir } = await loadConfig(values.config, io.cwd)
+    if (command === "generate" && positionals[1] === "go") {
+      const folder = values.out
+        ? resolve(io.cwd ?? process.cwd(), values.out)
+        : resolve(dir, config.go?.out ?? "db")
+      const pkg =
+        values.package ?? config.go?.package ?? basename(folder).toLowerCase().replace(/\W/g, "_")
+      const source = generateGo(schema, {
+        package: pkg,
+        dialect: config.dialect,
+        ...(config.go?.names ? { names: config.go.names } : {}),
+      })
+      const file = join(folder, GO_FILE)
+      const shown = relative(io.cwd ?? process.cwd(), file) || file
+      if (values.check) {
+        const current = await readFile(file, "utf8").catch(() => undefined)
+        if (current === source) {
+          io.out(`${shown} is up to date`)
+          return 0
+        }
+        io.err(`${shown} is not up to date with the schema: strata generate go`)
+        return 1
+      }
+      await mkdir(folder, { recursive: true })
+      await writeFile(file, source)
+      io.out(`wrote ${shown} (package ${pkg})`)
+      return 0
+    }
+    if (positionals.length > 1) {
+      io.err(`unexpected ${positionals.slice(1).join(" ")}`)
+      io.err(USAGE)
+      return 2
+    }
     switch (command) {
       case "generate": {
         const result = await generateMigration({

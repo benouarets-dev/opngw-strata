@@ -16,6 +16,18 @@ export interface StrataConfig {
   driver?: () => Driver | Promise<Driver>
   /** The table that records applied migrations (default `strata_migrations`). */
   migrationsTable?: string
+  /** `strata generate go`: Go code for the opngw Go SDK's Strata runtime. */
+  go?: GoConfig
+}
+
+/** Where `strata generate go` writes and how it names things. */
+export interface GoConfig {
+  /** Output folder, relative to the config file (default `./db`); `--out` overrides it. */
+  out?: string
+  /** Go package name (default: the output folder's name); `--package` overrides it. */
+  package?: string
+  /** Go names of row types by SQL table name, where the derived singular is wrong. */
+  names?: Record<string, string>
 }
 
 /** Typed helper for `strata.config.ts`. */
@@ -28,6 +40,8 @@ export interface LoadedConfig {
   schema: Record<string, unknown>
   /** Absolute path of the migrations folder. */
   out: string
+  /** Absolute path of the folder of the config file. */
+  dir: string
 }
 
 export const CONFIG_FILES = [
@@ -74,5 +88,5 @@ export async function loadConfig(path?: string, cwd = process.cwd()): Promise<Lo
             .href
         )) as Record<string, unknown>)
       : config.schema
-  return { config, schema, out: resolve(base, config.out ?? "migrations") }
+  return { config, schema, out: resolve(base, config.out ?? "migrations"), dir: base }
 }

@@ -33,5 +33,7 @@ export {
   loadConfig,
   CONFIG_FILES,
   type StrataConfig,
+  type GoConfig,
   type LoadedConfig,
 } from "./config.js"
+export { generateGo, goName, singular, GO_FILE, GO_RUNTIME, type GoOptions } from "../codegen/go.js"

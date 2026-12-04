@@ -142,6 +142,30 @@ strata migrate --allow-destructive    # also those that drop tables or columns o
 - In code: `generateMigration`, `readMigrations`, `migrate(driver, migrations, options)` and, for
   tests and prototypes without files, `createSchema(driver, schema)` from `@opngw/strata/migrate`.
 
+## Go
+
+Go services use the same schema: `strata generate go` writes typed Go code for the Strata runtime
+of the opngw Go SDK (`github.com/benouarets-dev/opngw-sdk/strata`), on the SDK's SQLite binding
+or on `database/sql` with PostgreSQL (pgx) or SQLite.
+
+```sh
+strata generate go --out ./db --package db   # db/strata_gen.go: rows, typed columns, Queries
+strata generate go --check                   # exit 1 when the file is not up to date
+```
+
+```go
+q := db.New(strata.NewSQLite(cache)) // or strata.NewSQL(sqlDB, strata.Postgres)
+c, err := q.Customers.Insert(ctx, db.CustomerInsert{Name: "Ada"})
+rows, err := q.Customers.List(ctx, strata.Where(db.Customers.Name.Eq("Ada")), strata.Limit(20))
+page, err := q.Customers.Page(ctx, cursor, 20, strata.OrderBy(db.Customers.CreatedAt.Desc()))
+err = q.WithTenant(ctx, orgID, func(q *db.Queries) error { … })
+```
+
+A struct per table, insert and update types (`strata.Opt` for optional fields), keys (composite
+ones as a struct), `Get`/`First`/`List`/`Count`/`Page` (cursor)/`Insert`/`Update`/`Delete`, and
+tenancy like `db.withTenant`. Values are stored as the TypeScript side stores them. Type mapping,
+options and the reasons behind them: [docs/go.md](docs/go.md).
+
 ## Development
 
 ```sh
@@ -152,6 +176,9 @@ pnpm test          # tests only
 
 - **PostgreSQL tests** run when `STRATA_TEST_PG_URL` is set (a server with pgvector), or when
   `~/.config/opngw-dev-pg-url` holds such a URL. Each run creates its own schema and drops it.
+- **Go code generation** has golden files in `test/golden/go` (`UPDATE_GOLDEN=1 pnpm test`
+  rewrites them). opngw-sdk runs a copy against real databases (`integration/testschema`);
+  `STRATA_GO_SDK_PATH=../opngw-sdk pnpm test` checks that the copy is current and builds.
 - **Contract tests against `@opngw/sdk`:** Strata does not install the SDK. Point
   `STRATA_SDK_PATH` at a built checkout of the SDK package and the SQLite tests also run through
   the real SDK over its mock bindings server:
