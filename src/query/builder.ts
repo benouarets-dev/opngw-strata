@@ -1,4 +1,4 @@
-import type { DriverResult } from "../driver.js"
+import type { DriverResult, RowId } from "../driver.js"
 import type { Session } from "../session.js"
 import type { CompiledQuery, SQL, SQLWrapper } from "../sql.js"
 
@@ -42,7 +42,8 @@ export abstract class QueryBuilder<TResult> implements PromiseLike<TResult>, SQL
 /** The result of a statement without `returning()`. */
 export interface QueryResult {
   changes: number
-  lastInsertId: number | bigint | null
+  /** SQLite's rowid of the last insert: a number, the exact decimal string beyond 2^53. */
+  lastInsertId: RowId | null
 }
 
 export function queryResult(result: DriverResult): QueryResult {

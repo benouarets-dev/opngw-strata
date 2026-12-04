@@ -1,4 +1,4 @@
-import type { Driver, DriverQuery, DriverResult } from "../driver.js"
+import { rowId, type Driver, type DriverQuery, type DriverResult } from "../driver.js"
 import { UnsupportedError } from "../errors.js"
 
 /**
@@ -9,10 +9,13 @@ export type SqliteBindValueLike =
   null | undefined | number | bigint | string | boolean | Uint8Array | ArrayBuffer
 
 export interface SqliteBindingLike {
-  execute(
-    statements: readonly { sql: string; params?: readonly SqliteBindValueLike[] }[],
-  ): Promise<
-    { columns: string[]; rows: unknown[][]; meta: { changes: number; last_row_id: number } }[]
+  execute(statements: readonly { sql: string; params?: readonly SqliteBindValueLike[] }[]): Promise<
+    {
+      columns: string[]
+      rows: unknown[][]
+      /** `last_row_id` as the SDK types it: a number, or the exact decimal string beyond 2^53. */
+      meta: { changes: number; last_row_id: number | string }
+    }[]
   >
 }
 
@@ -33,7 +36,7 @@ export function bindingDriver(binding: SqliteBindingLike): Driver {
       columns: r.columns,
       rows: r.rows,
       changes: r.meta.changes,
-      lastInsertId: r.meta.last_row_id,
+      lastInsertId: rowId(r.meta.last_row_id),
     }))
   }
   return {

@@ -298,4 +298,14 @@ describe.each(drivers)("Strata on %s", (label, open) => {
   test("raw execute", async () => {
     expect(await db.execute(sql`SELECT ${1} + ${2} AS three`)).toEqual([{ three: 3 }])
   })
+
+  test("lastInsertId is exact: a number, the decimal string beyond 2^53", async () => {
+    const small = await db.insert(customers).values({ name: "Row", email: "row@small.test" })
+    expect(typeof small.lastInsertId).toBe("number")
+    await db.execute(
+      sql`INSERT INTO customers (id, name, email) VALUES (9007199254740993, 'Big', 'big0@row.test')`,
+    )
+    const big = await db.insert(customers).values({ name: "Big", email: "big@row.test" })
+    expect(big.lastInsertId).toBe("9007199254740994")
+  })
 })

@@ -17,7 +17,9 @@ const ids = await db
   .returning({ id: customers.id })
 ```
 
-Without `returning()` the result is `{ changes, lastInsertId }`. Columns left out get their
+Without `returning()` the result is `{ changes, lastInsertId }`. On SQLite `lastInsertId` is the
+rowid of the last insert as a `number`, or as its exact decimal `string` beyond ±(2^53 − 1) (the
+type `RowId`, the same form `meta.last_row_id` of `@opngw/sdk` has); `null` on PostgreSQL. Columns left out get their
 [default](../schema/defaults.md).
 
 ## Upsert

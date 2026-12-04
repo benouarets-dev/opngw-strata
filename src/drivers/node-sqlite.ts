@@ -1,4 +1,4 @@
-import type { Driver, DriverQuery, DriverResult } from "../driver.js"
+import { rowId, type Driver, type DriverQuery, type DriverResult } from "../driver.js"
 import { StrataError } from "../errors.js"
 
 /** The subset of `node:sqlite`'s `DatabaseSync` the driver uses. */
@@ -7,6 +7,7 @@ export interface DatabaseSyncLike {
   prepare(sql: string): {
     columns?(): { name: string }[]
     setReturnArrays?(enabled: boolean): void
+    setReadBigInts?(enabled: boolean): void
     all(...params: unknown[]): unknown[]
     run(...params: unknown[]): { changes: number | bigint; lastInsertRowid: number | bigint }
   }
@@ -23,8 +24,15 @@ function runOne(db: DatabaseSyncLike, query: DriverQuery): DriverResult {
   const params = query.params.map(param)
   const columns = stmt.columns?.().map((c) => c.name) ?? []
   if (columns.length === 0) {
+    // Read as bigint so a rowid beyond 2^53 stays exact (node:sqlite throws otherwise).
+    stmt.setReadBigInts?.(true)
     const info = stmt.run(...params)
-    return { columns, rows: [], changes: Number(info.changes), lastInsertId: info.lastInsertRowid }
+    return {
+      columns,
+      rows: [],
+      changes: Number(info.changes),
+      lastInsertId: rowId(info.lastInsertRowid),
+    }
   }
   let rows: unknown[][]
   if (stmt.setReturnArrays) {

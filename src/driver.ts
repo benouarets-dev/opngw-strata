@@ -10,7 +10,23 @@ export interface DriverResult {
   columns: string[]
   rows: unknown[][]
   changes: number
-  lastInsertId?: number | bigint | null
+  /**
+   * The rowid of the last insert (SQLite): a number within ±(2^53 − 1), the exact decimal string
+   * beyond, as `meta.last_row_id` of `@opngw/sdk` and the bindings RPC send it.
+   */
+  lastInsertId?: RowId | null
+}
+
+/** A SQLite rowid, exact: a number within ±(2^53 − 1), a decimal string beyond. */
+export type RowId = number | string
+
+const SAFE = BigInt(Number.MAX_SAFE_INTEGER)
+
+/** A rowid as {@link RowId}: `number` when it is safe, else its decimal string. */
+export function rowId(value: number | bigint | string): RowId {
+  if (typeof value === "number") return value
+  const big = BigInt(value)
+  return big >= -SAFE && big <= SAFE ? Number(big) : big.toString()
 }
 
 /** What Strata runs on. Implement it to plug in another database client. */

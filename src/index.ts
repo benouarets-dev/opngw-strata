@@ -68,7 +68,8 @@ export {
   type Dialect,
   type DialectName,
 } from "./dialect.js"
-export type { Driver, DriverQuery, DriverResult } from "./driver.js"
+export type { Driver, DriverQuery, DriverResult, RowId } from "./driver.js"
+export { rowId } from "./driver.js"
 export { bindingDriver, type SqliteBindingLike } from "./drivers/binding.js"
 export { nodeSqliteDriver, openSqlite, type DatabaseSyncLike } from "./drivers/node-sqlite.js"
 export { StrataError, UnsupportedError } from "./errors.js"

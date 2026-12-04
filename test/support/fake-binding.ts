@@ -17,7 +17,7 @@ export async function fakeSqliteBinding(): Promise<SqliteBindingLike & { request
       return results.map((r) => ({
         columns: r.columns,
         rows: r.rows,
-        meta: { changes: r.changes, last_row_id: Number(r.lastInsertId ?? 0) },
+        meta: { changes: r.changes, last_row_id: r.lastInsertId ?? 0 },
       }))
     },
   }
