@@ -113,7 +113,11 @@ pnpm test          # tests only
 - **Documentation** lives in [`docs/`](docs/) in the format of opngw's docs: area folders with a
   `toc.yml` and an `index.md`, a root `toc.yml`, front matter (`title`, `description`, `updated`,
   `audience`, `tags`) and no H1, images in `docs/assets/`, relative `.md` links. opngw-developers
-  builds strata.opngw.com from it.
+  builds strata.opngw.com from it: a push to `main` that changes `docs/` runs
+  `.github/workflows/rebuild-site.yml`, which checks `docs/` and sends a `repository_dispatch`
+  (`strata-docs-updated`) to opngw-developers, whose deploy workflow rebuilds and deploys the site.
+  It needs the secret `DEVELOPERS_DISPATCH_TOKEN` (a fine-grained token with "Contents: read and
+  write" on `benouarets-dev/opngw-developers`); without it the dispatch is skipped.
 - **Go code generation** has golden files in `test/golden/go` (`UPDATE_GOLDEN=1 pnpm test`
   rewrites them). opngw-sdk runs a copy against real databases (`integration/testschema`);
   `STRATA_GO_SDK_PATH=../opngw-sdk pnpm test` checks that the copy is current and builds.

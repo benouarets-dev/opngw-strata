@@ -1,0 +1,52 @@
+# Checks docs/ and asks opngw-developers to rebuild and deploy strata.opngw.com when docs/ changed
+# on main (repository_dispatch `strata-docs-updated` with client_payload { ref, sha }; its
+# .github/workflows/deploy.yml builds the site from this commit's docs/ and deploys it with
+# benouarets-dev/opngw-action).
+#
+# Secret (Settings › Secrets and variables › Actions):
+#   DEVELOPERS_DISPATCH_TOKEN  fine-grained token with "Contents: read and write" on
+#                              benouarets-dev/opngw-developers (GitHub needs it for
+#                              repository_dispatch to another repository; GITHUB_TOKEN cannot).
+# Without the secret the check still runs and the dispatch is skipped.
+name: rebuild site
+
+on:
+  push:
+    branches: [main]
+    paths: ["docs/**"]
+  pull_request:
+    paths: ["docs/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: scripts/check-docs.sh
+
+  dispatch:
+    needs: check
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Ask opngw-developers to rebuild strata.opngw.com
+        env:
+          TOKEN: ${{ secrets.DEVELOPERS_DISPATCH_TOKEN }}
+        run: |
+          if [ -z "$TOKEN" ]; then
+            echo "::notice::DEVELOPERS_DISPATCH_TOKEN is not set; skipping the rebuild."
+            exit 0
+          fi
+          curl -fsS -X POST \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer $TOKEN" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            https://api.github.com/repos/benouarets-dev/opngw-developers/dispatches \
+            -d "{\"event_type\":\"strata-docs-updated\",\"client_payload\":{\"ref\":\"${GITHUB_REF_NAME}\",\"sha\":\"${GITHUB_SHA}\"}}"

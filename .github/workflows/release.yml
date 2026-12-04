@@ -1,5 +1,6 @@
 # Release of @opngw/strata: a tag v<version> runs the gate (scripts/check.sh) and publishes the
-# package to npm with provenance. This is the only workflow; quality gates otherwise stay local.
+# package to npm with provenance. Besides rebuild-site.yml (docs/ → strata.opngw.com) the only
+# workflow; quality gates otherwise stay local.
 #
 # Channels: a tag vX.Y.Z publishes under the npm dist-tag `latest`; a tag with a prerelease suffix,
 # e.g. vX.Y.Z-beta.N, under `beta`.
