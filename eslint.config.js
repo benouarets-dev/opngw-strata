@@ -8,6 +8,8 @@ export default tseslint.config(
       "**/node_modules/**",
       // A copy of opngw-docs' scripts/check-content.mjs, kept in step with it, not linted here.
       "scripts/check-docs-content.mjs",
+      // The docs gate's example check: a plain Node script outside the TypeScript project.
+      "scripts/check-docs-examples.mjs",
     ],
   },
   js.configs.recommended,

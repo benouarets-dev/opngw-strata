@@ -1,17 +1,17 @@
 ---
 title: Relations
 description: Declare one-to-many, many-to-one and many-to-many relations for relational queries, joins and the generated Go code.
-updated: 2026-12-04
+updated: 2026-12-05
 audience: developers
 tags: [strata, relations, many-to-many, joins]
 ---
 
 Relations tell Strata how tables belong together. Relational queries load them
 ([Relational queries](../queries/relational.md)), and `strata generate go` turns them into
-typed `With` loaders and joins ([Relations and joins in Go](../go/relations.md)). They are
-declared next to the tables and exported from the schema module.
+typed values for `With` and joins in Go. They are declared next to the tables and exported from
+the schema module.
 
-```ts
+```ts example
 import { relations } from "@opngw/strata"
 
 export const customersRelations = relations(customers, ({ many }) => ({
@@ -23,6 +23,19 @@ export const ordersRelations = relations(orders, ({ one, many }) => ({
   lines: many(orderLines),
   tags: many(tags, { through: orderTags }), // many-to-many over a join table
 }))
+```
+
+```go example
+// strata generate go turns each relation into a typed value: db.CustomersRel.Orders is a
+// strata.Many[db.Customer, db.Order], db.OrdersRel.Customer a strata.One[db.Order, db.Customer].
+customers, err := q.Customers.List(ctx, db.CustomersRel.Orders.With())
+
+order, err := q.Orders.Get(ctx, id,
+    db.OrdersRel.Customer.With(),
+    db.OrdersRel.Lines.With(),
+    db.OrdersRel.Tags.With(), // many-to-many over order_tags
+)
+fmt.Println(order.With.Customer.Name, len(order.With.Lines), len(order.With.Tags))
 ```
 
 ## One and many
@@ -38,7 +51,7 @@ export const ordersRelations = relations(orders, ({ one, many }) => ({
 
 `many(target, { through: joinTable })` goes over a join table that references both sides:
 
-```ts
+```ts example
 export const orderTags = table(
   "order_tags",
   {
@@ -59,6 +72,16 @@ export const tagsRelations = relations(tags, ({ many }) => ({
 }))
 ```
 
+```go example
+// The join table is a table of its own in Go too (q.OrderTags); the relation goes over it.
+_, err := q.OrderTags.Insert(ctx, db.OrderTagInsert{OrderID: order.ID, TagID: "red"})
+
+tags, err := q.Tags.List(ctx, db.TagsRel.Orders.With(strata.OrderBy(db.Orders.ID.Desc())))
+for _, t := range tags {
+    fmt.Println(t.ID, len(t.With.Orders))
+}
+```
+
 With `through: joinTable` the join table needs exactly one foreign key to the source and one to
 the target. Name the columns with `{ table, source, target }` otherwise, for example for a
 self-referencing relation (followers of users). `source` holds keys of the source table and
@@ -66,7 +89,9 @@ self-referencing relation (followers of users). `source` holds keys of the sourc
 tables' single-column primary keys.
 
 Relations use single-column keys; relations over composite keys can be declared but are not
-loaded (relational queries reject them, the Go generator leaves them out).
+loaded (relational queries reject them, the Go generator leaves them out). How relations are
+loaded is described in [Relational queries](../queries/relational.md); joins over them in
+[Selects and joins](../queries/index.md#joins).
 
 ## Tenancy
 

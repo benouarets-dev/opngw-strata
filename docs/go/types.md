@@ -1,7 +1,7 @@
 ---
 title: Types and JSON columns
 description: How Strata column types map to Go, nullability, user-defined Go types for JSON columns, and generated defaults.
-updated: 2026-12-04
+updated: 2026-12-05
 audience: developers
 tags: [strata, go, types, json]
 ---
@@ -39,7 +39,7 @@ By default a JSON column is `json.RawMessage`: `$type<T>()` is a TypeScript type
 `goType(type, importPath)` gives the column a Go type of your own; the runtime writes it with
 `encoding/json` (its `MarshalJSON` included) and reads it back with `json.Unmarshal`.
 
-```ts
+```ts example
 export const customers = table("customers", {
   // A type in the generated package: write it in a file next to strata_gen.go.
   prefs: json<Prefs>().notNull().default({}).goType("Prefs"),
@@ -47,9 +47,16 @@ export const customers = table("customers", {
   home: json().goType("netip.Addr", "net/netip"),
   items: jsonb().goType("[]model.Item", "example.com/app/model"),
 })
+
+// TypeScript keeps the $type / generic: prefs is a Prefs here as well.
+const [c] = await db
+  .insert(customers)
+  .values({ prefs: { theme: "dark" } })
+  .returning()
+console.log(c.prefs.theme, c.home)
 ```
 
-```go
+```go example
 type Prefs struct {
     Theme string   `json:"theme,omitempty"`
     Langs []string `json:"langs,omitempty"`

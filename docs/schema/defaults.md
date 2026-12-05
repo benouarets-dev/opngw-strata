@@ -1,7 +1,7 @@
 ---
 title: Defaults and generators
 description: Database defaults, portable generators (uuid, uuidv7, ulid, nanoid, now) that run in TypeScript and Go, and JavaScript-only defaults.
-updated: 2026-12-04
+updated: 2026-12-05
 audience: developers
 tags: [strata, defaults, uuid, ulid, nanoid, go]
 ---
@@ -29,13 +29,34 @@ which both runtimes read, but `defaultNow()` keeps Strata's sortable ISO format.
 `defaultGenerator(name)` names a generator that Strata runs at insert time, in TypeScript and in
 generated Go code alike. Nothing changes in the DDL.
 
-```ts
+```ts example
+import { nanoid, table, text, timestamp, ulid, uuid, uuidv7 } from "@opngw/strata"
+
 export const tags = table("tags", {
   id: text().primaryKey().defaultGenerator("ulid"),
   uid: uuid().notNull().defaultGenerator("uuidv7"),
   slug: text().notNull().defaultGenerator("nanoid"),
   seenAt: timestamp().defaultGenerator("now"),
 })
+
+const tag = (await db.insert(tags).values({}).returning())[0] // id, uid, slug, seenAt generated
+
+// The generators for your own code.
+const id = ulid()
+const uid = uuidv7()
+const slug = nanoid()
+```
+
+```go example
+// Generated: the columns carry Generate: strata.GenerateULID (…), so the insert fields are
+// strata.Opt; unset, the Go runtime makes the value.
+tag, err := q.Tags.Insert(ctx, db.TagInsert{})
+fmt.Println(tag.ID, tag.UID, tag.Slug, tag.SeenAt)
+
+// The generators for your own code.
+id := strata.ULID(time.Now())
+uid := strata.UUIDv7(time.Now())
+slug := strata.NanoID()
 ```
 
 | Generator | Columns                   | Value                                                                      |
@@ -46,9 +67,8 @@ export const tags = table("tags", {
 | `nanoid`  | `text`, `varchar`         | 21 URL-safe characters (`A-Za-z0-9_-`), 126 random bits                    |
 | `now`     | `timestamp`               | the current time of the application                                        |
 
-A generator on another column type throws when the schema loads. `uuidv7()`, `ulid()` and
-`nanoid()` are exported for your own code; in Go they are `strata.UUIDv7`, `strata.ULID` and
-`strata.NanoID`.
+A generator on another column type throws when the schema loads. Both runtimes implement each
+generator after its standard and are tested against the same vectors.
 
 ## JavaScript-only defaults
 
@@ -56,11 +76,23 @@ A generator on another column type throws when the schema loads. `uuidv7()`, `ul
 only default is a `$defaultFn` is a required field of the generated Go insert type. Give it a
 portable default next to it and Go uses that one, while TypeScript keeps calling `fn`:
 
-```ts
-code: text()
-  .notNull()
-  .$defaultFn(() => createCode()) // TypeScript
-  .defaultGenerator("nanoid"), // Go (and the type: optional in both)
+```ts example
+export const customers = table("customers", {
+  id: integer().primaryKey().identity(),
+  code: text()
+    .notNull()
+    .$defaultFn(() => createCode()) // TypeScript
+    .defaultGenerator("nanoid"), // Go (and the type: optional in both)
+})
+
+const [c] = await db.insert(customers).values({}).returning() // code from createCode()
+```
+
+```go example
+// CustomerInsert.Code is strata.Opt[string] because of the portable default; unset, the Go
+// runtime makes a nanoid. Without defaultGenerator it would be a required string field.
+c, err := q.Customers.Insert(ctx, db.CustomerInsert{})
+fmt.Println(c.Code)
 ```
 
 In TypeScript the order is: a value you pass, then `$defaultFn`, then the generator, then

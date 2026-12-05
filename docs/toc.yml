@@ -7,10 +7,10 @@ items:
     description: Tables and columns as TypeScript code, relations including many-to-many, defaults and tenancy.
   - name: Queries
     href: queries/
-    description: Typed selects and joins, relational queries, inserts, upserts, updates, batches and transactions.
+    description: Typed selects and joins, relational queries, inserts, upserts, updates, batches and transactions, in TypeScript and Go.
   - name: Migrations
     href: migrations/
     description: SQL migrations generated from the schema, applied with the strata CLI.
   - name: Go
     href: go/
-    description: Typed Go code from the same schema, with relations, joins, upserts, batches and tenancy.
+    description: strata generate go, the mapping of column types to Go, and the design of the Go runtime.

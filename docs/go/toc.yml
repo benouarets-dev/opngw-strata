@@ -1,12 +1,6 @@
 items:
   - name: Go code generation
     href: index.md
-  - name: Queries in Go
-    href: queries.md
-  - name: Relations and joins in Go
-    href: relations.md
-  - name: Upserts and batches in Go
-    href: writes.md
   - name: Types and JSON columns
     href: types.md
   - name: Design and tests

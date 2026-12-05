@@ -1,13 +1,13 @@
 ---
 title: Design and tests
 description: The decisions behind strata generate go and the Go runtime, how both stay deterministic, and how they are tested against real databases.
-updated: 2026-12-04
+updated: 2026-12-05
 audience: developers
 tags: [strata, go, design, codegen, tests]
 ---
 
-This page records why the Go side of Strata looks the way it does. Usage is on the other
-[Go pages](index.md).
+This page records why the Go side of Strata looks the way it does. Usage is described in
+[Go code generation](index.md) and in the Go tab of every example.
 
 ## CLI
 
