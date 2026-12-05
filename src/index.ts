@@ -37,6 +37,16 @@ export {
   type SearchColumnOptions,
   type HeadlineOptions,
 } from "./search.js"
+export {
+  vectorIndex,
+  vectorMetric,
+  VECTOR_OPS,
+  VectorIndexBuilder,
+  VectorIndexColumn,
+  type VectorMetric,
+  type HnswOptions,
+  type IvfflatOptions,
+} from "./vector.js"
 export { uuidv4, uuidv7, ulid, nanoid, type GeneratorName } from "./generators.js"
 export {
   table,

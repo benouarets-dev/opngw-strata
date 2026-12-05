@@ -112,6 +112,13 @@ function tableSnapshot(meta: TableMeta, dialect: Dialect): TableSnapshot {
     if (name in constraints) throw new StrataError(`table ${meta.name}: constraint ${name} twice`)
     constraints[name] = text
   }
+  if (dialect.name === "sqlite") {
+    const vector = meta.indexes.find((i) => i.vector)
+    if (vector)
+      throw new StrataError(
+        `table ${meta.name}: vectorIndex ${vector.name} needs PostgreSQL with pgvector`,
+      )
+  }
   const columnList_ = Object.values(meta.columns)
   const search: Record<string, string[]> = {}
   for (const column of columnList_) {

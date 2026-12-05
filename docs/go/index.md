@@ -47,6 +47,9 @@ For each table:
   constants of the SQL names;
 - conflict targets for upserts (`db.CustomersOnEmail`, one per primary key, unique column,
   unique constraint and unique index);
+- search columns as `strata.Search` and pgvector indexes as `strata.VectorIndex`
+  (`db.DocsIndexEmbeddingIdx`: method, operator class, `WITH`, and `Distance` of its metric; see
+  [Vector search](../queries/vectors.md));
 - for tables with relations: `<Row>With` (the loaded relations, the row's `With` field) and
   `<Table>Rel` (`strata.Many` / `strata.One` per relation).
 

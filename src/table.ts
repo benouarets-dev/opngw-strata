@@ -17,6 +17,8 @@ export interface IndexDef {
   /** Storage parameters (`WITH (m = 16)`; PostgreSQL). */
   with?: Record<string, number | string>
   where?: SQL
+  /** Declared with `vectorIndex` (pgvector; PostgreSQL only). */
+  vector?: boolean
 }
 
 export interface ForeignKeyDef {
@@ -308,6 +310,10 @@ function build<TName extends string, TColumns extends Record<string, AnyColumn>>
       case "strict":
         meta.strict = true
         break
+      default:
+        throw new StrataError(
+          `table ${name}: an extra that is no index or constraint (vectorIndex(…).on(…) needs .hnsw() or .ivfflat())`,
+        )
     }
   }
   const pkColumns = Object.values(columns).filter((c) => c.def.primaryKey)

@@ -9,3 +9,5 @@ items:
     href: batches.md
   - name: Full-text search
     href: search.md
+  - name: Vector search (pgvector)
+    href: vectors.md

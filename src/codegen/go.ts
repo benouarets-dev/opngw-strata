@@ -124,9 +124,22 @@ interface GoSearch {
   weights: string
 }
 
+/** A pgvector index (vectorIndex, or hnsw/ivfflat on one vector column): a strata.VectorIndex. */
+interface GoVectorIndex {
+  /** The Go variable. */
+  name: string
+  index: string
+  /** Index of the column in GoTable.columns. */
+  column: number
+  method: string
+  ops: string
+  with: [string, string][]
+}
+
 interface GoTable {
   table: AnyTable
   searches: GoSearch[]
+  vectorIndexes: GoVectorIndex[]
   name: string
   plural: string
   row: string
@@ -370,9 +383,28 @@ export function generateGo(schema: Record<string, unknown>, options: GoOptions):
             : "",
       }
     })
+    const vectorIndexes = meta.indexes.flatMap((i): GoVectorIndex[] => {
+      const [column] = i.columns
+      if (i.columns.length !== 1 || column?.def.kind !== "vector" || column.def.array) return []
+      if ((i.using !== "hnsw" && i.using !== "ivfflat") || !i.ops) return []
+      const local = i.name.startsWith(`${meta.name}_`) ? i.name.slice(meta.name.length + 1) : i.name
+      const name = `${plural}Index${goName(local)}`
+      claim(name, `the vector index ${i.name}`)
+      return [
+        {
+          name,
+          index: i.name,
+          column: columns.findIndex((g) => g.column === column),
+          method: i.using,
+          ops: i.ops,
+          with: Object.entries(i.with ?? {}).map(([k, v]) => [k, String(v)]),
+        },
+      ]
+    })
     goTables.push({
       table,
       searches,
+      vectorIndexes,
       name: meta.name,
       plural,
       row,
@@ -635,6 +667,20 @@ function searchDef(s: GoSearch): string {
   return `strata.SearchDef{${parts.join(", ")}}`
 }
 
+function vectorIndexDef(x: GoVectorIndex): string {
+  const parts = [
+    `Name: ${quote(x.index)}`,
+    `Column: ${x.column}`,
+    `Method: ${quote(x.method)}`,
+    `Ops: ${quote(x.ops)}`,
+  ]
+  if (x.with.length)
+    parts.push(
+      `With: []strata.IndexParam{${x.with.map(([k, v]) => `{Name: ${quote(k)}, Value: ${quote(v)}}`).join(", ")}}`,
+    )
+  return `strata.VectorIndexDef{${parts.join(", ")}}`
+}
+
 function emitTable(t: GoTable, line: (s?: string) => void): void {
   const { row, plural, name } = t
   const jsOnly = t.columns.filter((c) => c.column.def.defaultFn && !c.optional)
@@ -704,6 +750,20 @@ function emitTable(t: GoTable, line: (s?: string) => void): void {
   t.columns.forEach((c, i) => line(`\tstrata.NewCol[${c.base}](spec${plural}.Def(), ${i}),`))
   for (const s of t.searches) line(`\tstrata.NewSearch(spec${plural}.Def(), ${searchDef(s)}),`)
   line("}")
+
+  if (t.vectorIndexes.length) {
+    line()
+    line(`// Vector indexes of "${name}" (pgvector): Distance orders by the index's metric.`)
+    line("var (")
+    for (const l of aligned(
+      t.vectorIndexes.map((x) => [
+        x.name,
+        `= strata.NewVectorIndex(spec${plural}.Def(), ${vectorIndexDef(x)})`,
+      ]),
+    ))
+      line(`\t${l}`)
+    line(")")
+  }
 
   const dialect =
     t.dialect === "postgres" ? "strata.Postgres" : t.dialect === "sqlite" ? "strata.SQLite" : '""'

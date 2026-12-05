@@ -112,6 +112,8 @@ export const asc = (value: SQLWrapper) => sql`${value} ASC`
 export const desc = (value: SQLWrapper) => sql`${value} DESC`
 
 // --- pgvector -----------------------------------------------------------------------------
+// Typed `number` expressions for select lists and orderBy (ascending is nearest first). A vector
+// index (src/vector.ts) serves the operator of its metric only.
 
 function vectorOperand(column: SQLWrapper, value: Operand<number[]>): SQL {
   return isSQLWrapper(value)
@@ -125,8 +127,11 @@ export const l2Distance = (column: AnyColumn | SQLWrapper, value: Operand<number
 /** Cosine distance (`<=>`, pgvector). */
 export const cosineDistance = (column: AnyColumn | SQLWrapper, value: Operand<number[]>) =>
   sql<number>`(${column} <=> ${vectorOperand(column, value)})`.mapWith(Number)
-/** Negative inner product (`<#>`, pgvector). */
+/** Negative inner product (`<#>`, pgvector): ascending is the largest inner product first. */
 export const innerProduct = (column: AnyColumn | SQLWrapper, value: Operand<number[]>) =>
   sql<number>`(${column} <#> ${vectorOperand(column, value)})`.mapWith(Number)
+/** Taxicab (L1) distance (`<+>`, pgvector 0.7+). */
+export const l1Distance = (column: AnyColumn | SQLWrapper, value: Operand<number[]>) =>
+  sql<number>`(${column} <+> ${vectorOperand(column, value)})`.mapWith(Number)
 
 export { toSQL }

@@ -78,8 +78,9 @@ maps to Go, and the Go type of a JSON column, is in [Types and JSON columns](../
 - `notNull()`, `primaryKey()`, `unique()`, `identity()` (integers), `references(() => col, { onDelete, onUpdate })`.
 - Defaults: `default(value | sql)`, `defaultNow()`, `uuid().defaultRandom()`,
   `defaultGenerator(name)` and `$defaultFn(fn)`: see [Defaults and generators](defaults.md).
-- Table extras: `index`, `uniqueIndex` (with `.using("hnsw").ops("vector_cosine_ops").with({ m: 16 })`
-  and `.where(sql)` on PostgreSQL), `primaryKey(a, b)`, `unique(name, a, b)`, `foreignKey`,
+- Table extras: `index`, `uniqueIndex` (with `.using("gin").ops("jsonb_path_ops").with({ … })`
+  and `.where(sql)` on PostgreSQL), `vectorIndex(name).on(column).hnsw({ metric })` (pgvector:
+  [Vector search](../queries/vectors.md)), `primaryKey(a, b)`, `unique(name, a, b)`, `foreignKey`,
   `check(name, sql)`, `enableRls`, `policy`, `tenant(column)` ([Tenancy](tenancy.md)), `strict()`
   (SQLite).
 

@@ -52,17 +52,17 @@ without a primary key get `strata.NoKey` and `strata.ErrNoPrimaryKey`.
 
 ## Conditions
 
-| TypeScript                                                | Go                                                   |
-| --------------------------------------------------------- | ---------------------------------------------------- |
-| `eq`, `ne`, `lt`, `lte`, `gt`, `gte`                      | `Eq`, `Ne`, `Lt`, `Le`, `Gt`, `Ge` on a typed column |
-| `inArray`, `notInArray`                                   | `In`, `NotIn`                                        |
-| `like`, `notLike`                                         | `Like`, `strata.Not(col.Like(…))`                    |
-| `isNull`, `isNotNull`                                     | `IsNull`, `IsNotNull`                                |
-| `eq(a, b)` with two columns                               | `EqCol` (column = column, for joins)                 |
-| `and`, `or`, `not`                                        | `strata.And`, `strata.Or`, `strata.Not`              |
-| `asc`, `desc`                                             | `Asc`, `Desc`                                        |
-| `ilike`, `between`, `exists`, `notExists`                 | in raw SQL                                           |
-| `l2Distance`, `cosineDistance`, `innerProduct` (pgvector) | in raw SQL                                           |
+| TypeScript                                                              | Go                                                                                                |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `eq`, `ne`, `lt`, `lte`, `gt`, `gte`                                    | `Eq`, `Ne`, `Lt`, `Le`, `Gt`, `Ge` on a typed column                                              |
+| `inArray`, `notInArray`                                                 | `In`, `NotIn`                                                                                     |
+| `like`, `notLike`                                                       | `Like`, `strata.Not(col.Like(…))`                                                                 |
+| `isNull`, `isNotNull`                                                   | `IsNull`, `IsNotNull`                                                                             |
+| `eq(a, b)` with two columns                                             | `EqCol` (column = column, for joins)                                                              |
+| `and`, `or`, `not`                                                      | `strata.And`, `strata.Or`, `strata.Not`                                                           |
+| `asc`, `desc`                                                           | `Asc`, `Desc`                                                                                     |
+| `ilike`, `between`, `exists`, `notExists`                               | in raw SQL                                                                                        |
+| `cosineDistance`, `l2Distance`, `innerProduct`, `l1Distance` (pgvector) | `strata.CosineDistance`, `L2Distance`, `InnerProduct`, `L1Distance` ([Vector search](vectors.md)) |
 
 In Go a column of a table that is not part of the query fails with `strata.ErrInvalid`.
 

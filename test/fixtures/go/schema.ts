@@ -24,6 +24,7 @@ import {
   uuid,
   varchar,
   vector,
+  vectorIndex,
 } from "../../../src/index.js"
 
 export const customers = table(
@@ -145,16 +146,23 @@ export const events = table("events", {
 
 export const mood = pgEnum("mood", ["happy", "sad", "so-so"])
 
-export const documents = pgTable("documents", {
-  id: integer().primaryKey().identity(),
-  uid: uuid().notNull().defaultRandom(),
-  tags: text().array().notNull(),
-  scores: integer().array(),
-  embedding: vector(undefined, { dimensions: 3 }),
-  mood: mood().notNull(),
-  moods: mood("moods").array(),
-  meta: jsonb().notNull().default({}),
-  at: timestamp(undefined, { withTimezone: false }),
-  // A plain tsvector the application writes (PostgreSQL only).
-  fts: tsvector(undefined, { config: "simple" }),
-})
+export const documents = pgTable(
+  "documents",
+  {
+    id: integer().primaryKey().identity(),
+    uid: uuid().notNull().defaultRandom(),
+    tags: text().array().notNull(),
+    scores: integer().array(),
+    embedding: vector(undefined, { dimensions: 3 }),
+    mood: mood().notNull(),
+    moods: mood("moods").array(),
+    meta: jsonb().notNull().default({}),
+    at: timestamp(undefined, { withTimezone: false }),
+    // A plain tsvector the application writes (PostgreSQL only).
+    fts: tsvector(undefined, { config: "simple" }),
+  },
+  (t) => [
+    vectorIndex("documents_embedding_idx").on(t.embedding).hnsw({ metric: "cosine", m: 16 }),
+    vectorIndex("documents_embedding_l2_idx").on(t.embedding).ivfflat({ metric: "l2", lists: 1 }),
+  ],
+)

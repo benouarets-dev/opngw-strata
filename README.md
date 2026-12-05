@@ -47,15 +47,19 @@ const withOrders = await db.query.customers.findMany({ with: { orders: true } })
 - Portable column types (`text`, `varchar`, `enumeration`, `integer`, `bigint`, `real`, `boolean`,
   `timestamp`, `json`, `uuid`, `blob`) and PostgreSQL-only ones (`jsonb`, `.array()`, `pgEnum`,
   `vector(n)`); `pgTable`/`sqliteTable` pin a table to one dialect.
-- Indexes (including `.using("hnsw").ops("vector_cosine_ops").with({ m: 16 })`), composite primary
-  keys, unique constraints, foreign keys, checks, row-level security policies and tenant columns.
+- Indexes, for pgvector `vectorIndex(name).on(col).hnsw({ metric })` or
+  `.ivfflat({ metric, lists })` (the same DDL as `.using("hnsw").ops("vector_cosine_ops")`),
+  composite primary keys, unique constraints, foreign keys, checks, row-level security policies
+  and tenant columns.
 - Relations: `one`, `many` and many-to-many `many(target, { through: joinTable })`, loaded by
   `db.query.<table>.findMany({ with })` in one query per level.
 - Defaults: database defaults, portable generators `defaultGenerator("uuid" | "uuidv7" | "ulid" |
 "nanoid" | "now")` that TypeScript and Go both run, and `$defaultFn` for TypeScript-only code.
 - `select` with joins, grouping and `having`; `insert` with upsert (`onConflictDoUpdate` /
   `onConflictDoNothing` on a primary key or unique index); `update`; `delete`; `returning`
-  everywhere; the `sql` tag with bound parameters; `l2Distance`, `cosineDistance`, `innerProduct`.
+  everywhere; the `sql` tag with bound parameters; `cosineDistance`, `l2Distance`, `innerProduct`,
+  `l1Distance` as typed select fields and `orderBy` terms (Go: `strata.CosineDistance`, …). See
+  [Vector search](docs/queries/vectors.md).
 - Full-text search: `tsvector(name, { source, config, weights })` is a generated `tsvector` column
   with a GIN index on PostgreSQL and an FTS5 table with external content, synced by triggers, on
   SQLite; `match`, `rank` and `headline` (web search query syntax) work the same on both and in
