@@ -66,10 +66,12 @@ const (
 | `uuid`                                                  | `uuid`                      | `text`         |
 | `blob`                                                  | `bytea`                     | `blob`         |
 | `jsonb`, `.array()`, `pgEnum`, `vector({ dimensions })` | PostgreSQL only             | —              |
+| `tsvector(name, { source })`                            | generated `tsvector` + GIN  | FTS5 table     |
 
 `pgTable` and `sqliteTable` pin a table to one dialect; `table` is portable. `$type<T>()`
 narrows the TypeScript type of a column (for JSON: the shape of the document). How each type
 maps to Go, and the Go type of a JSON column, is in [Types and JSON columns](../go/types.md).
+`tsvector` makes text columns searchable: [Full-text search](../queries/search.md).
 
 ## Modifiers and extras
 

@@ -6,22 +6,23 @@ audience: developers
 tags: [strata, go, types, json]
 ---
 
-| Strata column                      | Go field (NOT NULL)     | Nullable                    | SQLite storage                          | PostgreSQL                 |
-| ---------------------------------- | ----------------------- | --------------------------- | --------------------------------------- | -------------------------- |
-| `text`, `varchar`                  | `string`                | `*string`                   | `text`                                  | `text`, `varchar(n)`       |
-| `enumeration`, `text(…, { enum })` | `<Row><Field>` + consts | `*<Row><Field>`             | `text` + CHECK                          | `text` + CHECK             |
-| `pgEnum("mood", …)`                | `Mood` + consts         | `*Mood`                     | (PostgreSQL only)                       | `"mood"`                   |
-| `integer`                          | `int32`                 | `*int32`                    | `integer`                               | `integer`                  |
-| `bigint` (both modes)              | `int64`                 | `*int64`                    | `integer`; > 2^53 as decimal text (RPC) | `bigint`                   |
-| `real`                             | `float64`               | `*float64`                  | `real`                                  | `double precision`         |
-| `boolean`                          | `bool`                  | `*bool`                     | `integer` 0/1                           | `boolean`                  |
-| `timestamp`                        | `time.Time` (UTC)       | `*time.Time`                | ISO 8601 text, UTC, milliseconds        | `timestamptz`, `timestamp` |
-| `json`, `jsonb`                    | `json.RawMessage`       | `json.RawMessage`, nil NULL | `text`                                  | `json`, `jsonb`            |
-| `json().goType("T")`               | `T`                     | `*T`                        | `text`                                  | `json`, `jsonb`            |
-| `uuid`                             | `string`                | `*string`                   | `text`                                  | `uuid`                     |
-| `blob`                             | `[]byte`                | `[]byte`, nil NULL          | `blob`                                  | `bytea`                    |
-| `vector(n)`                        | `[]float32`             | `[]float32`, nil NULL       | (PostgreSQL only)                       | `vector(n)`                |
-| `T.array()`                        | `[]T`                   | `[]T`, nil NULL             | (PostgreSQL only)                       | `T[]`                      |
+| Strata column                      | Go field (NOT NULL)                            | Nullable                    | SQLite storage                          | PostgreSQL                 |
+| ---------------------------------- | ---------------------------------------------- | --------------------------- | --------------------------------------- | -------------------------- |
+| `text`, `varchar`                  | `string`                                       | `*string`                   | `text`                                  | `text`, `varchar(n)`       |
+| `enumeration`, `text(…, { enum })` | `<Row><Field>` + consts                        | `*<Row><Field>`             | `text` + CHECK                          | `text` + CHECK             |
+| `pgEnum("mood", …)`                | `Mood` + consts                                | `*Mood`                     | (PostgreSQL only)                       | `"mood"`                   |
+| `integer`                          | `int32`                                        | `*int32`                    | `integer`                               | `integer`                  |
+| `bigint` (both modes)              | `int64`                                        | `*int64`                    | `integer`; > 2^53 as decimal text (RPC) | `bigint`                   |
+| `real`                             | `float64`                                      | `*float64`                  | `real`                                  | `double precision`         |
+| `boolean`                          | `bool`                                         | `*bool`                     | `integer` 0/1                           | `boolean`                  |
+| `timestamp`                        | `time.Time` (UTC)                              | `*time.Time`                | ISO 8601 text, UTC, milliseconds        | `timestamptz`, `timestamp` |
+| `json`, `jsonb`                    | `json.RawMessage`                              | `json.RawMessage`, nil NULL | `text`                                  | `json`, `jsonb`            |
+| `json().goType("T")`               | `T`                                            | `*T`                        | `text`                                  | `json`, `jsonb`            |
+| `uuid`                             | `string`                                       | `*string`                   | `text`                                  | `uuid`                     |
+| `blob`                             | `[]byte`                                       | `[]byte`, nil NULL          | `blob`                                  | `bytea`                    |
+| `vector(n)`                        | `[]float32`                                    | `[]float32`, nil NULL       | (PostgreSQL only)                       | `vector(n)`                |
+| `T.array()`                        | `[]T`                                          | `[]T`, nil NULL             | (PostgreSQL only)                       | `T[]`                      |
+| `tsvector`                         | no field: `strata.Search` in the typed columns | —                           | FTS5 table                              | `tsvector`                 |
 
 - **Nullability:** pointers for scalars (they compose with generics and JSON, and match TS's
   `T | null`); slices use nil for NULL, like `database/sql` does for `[]byte`. Array elements are

@@ -18,6 +18,7 @@ export type ColumnKind =
   | "pgEnum"
   | "blob"
   | "vector"
+  | "tsvector"
 
 /** A Go type for a JSON column in generated Go code (`strata generate go`). */
 export interface GoType {
@@ -74,6 +75,26 @@ export interface ColumnDef {
   }
   /** Set when the type exists in one dialect only. */
   dialect?: DialectName
+  /** `tsvector(name, options)`: full-text search (src/search.ts). */
+  search?: SearchDef
+}
+
+/** A weight of a source column of a search column (PostgreSQL `setweight`, SQLite `bm25`). */
+export type SearchWeight = "A" | "B" | "C" | "D"
+
+/** The full-text search options of a `tsvector` column. */
+export interface SearchDef {
+  /** Text search configuration (PostgreSQL `regconfig`): `simple` (default), `english`, … */
+  config: string
+  /**
+   * Keys of the text columns the search column is generated from. Without them the column is a
+   * plain PostgreSQL `tsvector` the application writes.
+   */
+  source?: readonly string[]
+  /** Weight per source column key. */
+  weights?: Readonly<Record<string, SearchWeight>>
+  /** FTS5 tokenizer on SQLite; derived from `config` when not given. */
+  tokenize?: string
 }
 
 /**

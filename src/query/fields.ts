@@ -2,6 +2,7 @@ import { Column, type AnyColumn, type ColumnValue } from "../columns.js"
 import type { Dialect } from "../dialect.js"
 import { StrataError } from "../errors.js"
 import { eq, and } from "../operators.js"
+import { isSearchColumn } from "../search.js"
 import type { Session } from "../session.js"
 import { SQL, sql } from "../sql.js"
 import { tableMeta, type AnyTable } from "../table.js"
@@ -54,11 +55,17 @@ export function decodeRows(
   })
 }
 
+/** The columns of a table's rows (generated search columns are not part of them). */
 export function tableSelections(table: AnyTable, group?: string): Selection[] {
-  return Object.entries(tableMeta(table).columns).map(([key, column]) => ({
+  return rowColumns(table).map(([key, column]) => ({
     path: group === undefined ? [key] : [group, key],
     value: column,
   }))
+}
+
+/** The columns that make up a table's rows, by key: all but generated search columns. */
+export function rowColumns(table: AnyTable): [string, AnyColumn][] {
+  return Object.entries(tableMeta(table).columns).filter(([, c]) => !isSearchColumn(c))
 }
 
 /** The tenant condition for a table inside `withTenant`, or undefined. */

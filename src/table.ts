@@ -1,6 +1,7 @@
 import type { AnyColumn, Column, ColumnValue, ReferentialAction } from "./columns.js"
 import type { DialectName } from "./dialect.js"
 import { StrataError } from "./errors.js"
+import { resolveSearchColumns, type SearchColumn } from "./search.js"
 import { SQL, TableRef, type SQLWrapper } from "./sql.js"
 
 export const META: unique symbol = Symbol.for("strata.table")
@@ -83,9 +84,12 @@ export type Table<
 
 export type AnyTable = TableBase
 
+/** Keys of the columns that are part of rows: all but generated search columns. */
+type RowKeys<C> = { [K in keyof C]: C[K] extends SearchColumn ? never : K }[keyof C]
+
 /** The row type a `select` returns. */
 export type InferSelect<T extends AnyTable> = {
-  [K in keyof T["_"]["columns"]]: ColumnValue<T["_"]["columns"][K]>
+  [K in RowKeys<T["_"]["columns"]>]: ColumnValue<T["_"]["columns"][K]>
 }
 
 type RequiredInsertKeys<C> = {
@@ -103,7 +107,7 @@ type Simplify<T> = { [K in keyof T]: T[K] } & {}
 /** The object an `insert` takes: required columns are not-null ones without a default. */
 export type InferInsert<T extends AnyTable> = Simplify<
   { [K in RequiredInsertKeys<T["_"]["columns"]>]: ColumnValue<T["_"]["columns"][K]> } & {
-    [K in Exclude<keyof T["_"]["columns"], RequiredInsertKeys<T["_"]["columns"]>>]?: ColumnValue<
+    [K in Exclude<RowKeys<T["_"]["columns"]>, RequiredInsertKeys<T["_"]["columns"]>>]?: ColumnValue<
       T["_"]["columns"][K]
     >
   }
@@ -311,6 +315,7 @@ function build<TName extends string, TColumns extends Record<string, AnyColumn>>
     throw new StrataError(`table ${name}: primary key declared twice`)
   if (pkColumns.length > 1)
     throw new StrataError(`table ${name}: use primaryKey(a, b) for a composite key`)
+  resolveSearchColumns(name, columns, meta.primaryKey ?? pkColumns)
   const table = new TableBase<TName, TColumns>(meta)
   return Object.assign(table, columns)
 }

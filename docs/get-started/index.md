@@ -1,6 +1,6 @@
 ---
 title: Strata
-description: The ORM of opngw — the schema as TypeScript code, typed queries in TypeScript and Go, relations and SQL migrations for SQLite and PostgreSQL.
+description: The ORM of opngw — the schema as TypeScript code, typed queries in TypeScript and Go, relations, full-text search and SQL migrations for SQLite and PostgreSQL.
 updated: 2026-12-05
 audience: developers
 tags: [strata, orm, typescript, go, sqlite, postgres]
@@ -83,7 +83,7 @@ withOrders, err := q.Customers.List(ctx, db.CustomersRel.Orders.With())
 | Area                                 | What you get                                                                                                                                                                                                                     |
 | ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [Schema](../schema/index.md)         | Portable and PostgreSQL-only column types, keys, indexes, checks, row-level security, [relations](../schema/relations.md) (one, many, many-to-many), [portable defaults](../schema/defaults.md), [tenancy](../schema/tenancy.md) |
-| [Queries](../queries/index.md)       | Typed selects and joins, [relational queries](../queries/relational.md), [inserts and upserts](../queries/writes.md), [batches and transactions](../queries/batches.md)                                                          |
+| [Queries](../queries/index.md)       | Typed selects and joins, [relational queries](../queries/relational.md), [inserts and upserts](../queries/writes.md), [batches and transactions](../queries/batches.md), [full-text search](../queries/search.md)                |
 | [Migrations](../migrations/index.md) | Numbered SQL files from the schema, `strata migrate`, destructive changes guarded                                                                                                                                                |
 | [Go](../go/index.md)                 | `strata generate go`, the mapping of column types to Go, and the design of the Go runtime                                                                                                                                        |
 

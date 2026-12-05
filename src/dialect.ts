@@ -87,6 +87,9 @@ export const sqliteDialect: Dialect = {
       )
     }
     switch (def.kind) {
+      case "tsvector":
+        // A generated search column is an FTS5 table on SQLite, no column (src/search.ts).
+        throw new StrataError("a tsvector column has no SQLite column type (FTS5 table)")
       case "integer":
       case "bigint":
       case "boolean":
@@ -170,6 +173,8 @@ function pgScalarType(def: ColumnDef): string {
       return quoteIdent(def.pgEnum!.enumName)
     case "vector":
       return `vector(${def.dimensions ?? 0})`
+    case "tsvector":
+      return "tsvector"
   }
 }
 

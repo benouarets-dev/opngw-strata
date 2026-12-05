@@ -9,6 +9,7 @@ import { and } from "../operators.js"
 import {
   decodeRows,
   requireColumnsOf,
+  rowColumns,
   tableSelections,
   tenantCondition,
   withTenant,
@@ -35,7 +36,7 @@ function bare(column: AnyColumn): SQL {
 }
 
 function assignments(table: AnyTable, set: Record<string, unknown>): SQL {
-  const columns = tableMeta(table).columns
+  const columns = Object.fromEntries(rowColumns(table))
   const parts: SQL[] = []
   for (const [key, value] of Object.entries(set)) {
     if (value === undefined) continue
@@ -159,12 +160,17 @@ export class InsertQuery<T extends AnyTable, TResult> extends QueryBuilder<TResu
 
   /** @internal */
   build(): Built<TResult> {
-    const meta = tableMeta(this.table)
+    const columns = Object.fromEntries(rowColumns(this.table))
     const dialect = this.session.dialect
     const rows = this.rows.map((r) => {
       const row = { ...r }
       checkTenant(this.session, this.table, row)
-      for (const [key, column] of Object.entries(meta.columns)) {
+      for (const key of Object.keys(row))
+        if (row[key] !== undefined && !(key in columns))
+          throw new StrataError(
+            `table ${tableMeta(this.table).name} has no column ${key} to insert`,
+          )
+      for (const [key, column] of Object.entries(columns)) {
         if (row[key] !== undefined) continue
         if (column.def.defaultFn) row[key] = column.def.defaultFn()
         else if (column.def.generator) row[key] = generate(column.def.generator)
@@ -173,7 +179,7 @@ export class InsertQuery<T extends AnyTable, TResult> extends QueryBuilder<TResu
       }
       return row
     })
-    const keys = Object.keys(meta.columns).filter((k) => rows.some((r) => r[k] !== undefined))
+    const keys = Object.keys(columns).filter((k) => rows.some((r) => r[k] !== undefined))
     let body: SQL
     if (keys.length === 0) {
       body = sql` DEFAULT VALUES`
@@ -182,7 +188,7 @@ export class InsertQuery<T extends AnyTable, TResult> extends QueryBuilder<TResu
     } else {
       const tuples = rows.map((row) => {
         const cells = keys.map((key) => {
-          const column = meta.columns[key]!
+          const column = columns[key]!
           const value = row[key]
           if (value !== undefined)
             return isSQLWrapper(value) ? value.getSQL() : new SQL([new Param(value, column)])
@@ -192,7 +198,7 @@ export class InsertQuery<T extends AnyTable, TResult> extends QueryBuilder<TResu
         })
         return sql`(${sql.join(cells)})`
       })
-      body = sql` (${sql.join(keys.map((k) => bare(meta.columns[k]!)))}) VALUES ${sql.join(tuples)}`
+      body = sql` (${sql.join(keys.map((k) => bare(columns[k]!)))}) VALUES ${sql.join(tuples)}`
     }
     return {
       sql: sql.join(

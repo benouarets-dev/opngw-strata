@@ -23,7 +23,20 @@ export {
   type PgEnum,
   type ReferentialAction,
   type GoType,
+  type SearchDef,
+  type SearchWeight,
 } from "./columns.js"
+export {
+  tsvector,
+  SearchColumn,
+  match,
+  rank,
+  headline,
+  websearchToFts5,
+  type TsvectorOptions,
+  type SearchColumnOptions,
+  type HeadlineOptions,
+} from "./search.js"
 export { uuidv4, uuidv7, ulid, nanoid, type GeneratorName } from "./generators.js"
 export {
   table,

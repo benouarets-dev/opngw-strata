@@ -7,3 +7,5 @@ items:
     href: writes.md
   - name: Batches and transactions
     href: batches.md
+  - name: Full-text search
+    href: search.md

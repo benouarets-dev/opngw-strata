@@ -56,6 +56,10 @@ const withOrders = await db.query.customers.findMany({ with: { orders: true } })
 - `select` with joins, grouping and `having`; `insert` with upsert (`onConflictDoUpdate` /
   `onConflictDoNothing` on a primary key or unique index); `update`; `delete`; `returning`
   everywhere; the `sql` tag with bound parameters; `l2Distance`, `cosineDistance`, `innerProduct`.
+- Full-text search: `tsvector(name, { source, config, weights })` is a generated `tsvector` column
+  with a GIN index on PostgreSQL and an FTS5 table with external content, synced by triggers, on
+  SQLite; `match`, `rank` and `headline` (web search query syntax) work the same on both and in
+  Go. See [Full-text search](docs/queries/search.md).
 - `db.batch([...])` is atomic; `db.transaction(fn)` where the driver has interactive transactions
   (nested ones are savepoints on PostgreSQL).
 - `db.withTenant(id, fn)` scopes every query on tables with `tenant(t.orgId)`: reads, joins and

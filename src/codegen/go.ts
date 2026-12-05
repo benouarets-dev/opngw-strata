@@ -4,6 +4,7 @@ import { StrataError } from "../errors.js"
 import type { GeneratorName } from "../generators.js"
 import { schemaTables, snapshotSchema } from "../migrate/snapshot.js"
 import { Relations, resolveRelation } from "../relations.js"
+import { isSearchColumn, sourceWeights } from "../search.js"
 import { primaryKeyColumns, tableMeta, type AnyTable } from "../table.js"
 
 /** Import path of the Go runtime (a package of the opngw Go SDK module). */
@@ -113,8 +114,19 @@ interface GoEnum {
   doc: string
 }
 
+/** A tsvector column: a strata.Search of the typed columns, no field of the row. */
+interface GoSearch {
+  field: string
+  column: AnyColumn
+  /** Indexes of the source columns in GoTable.columns. */
+  source: number[]
+  /** One weight letter per source column, "" without weights. */
+  weights: string
+}
+
 interface GoTable {
   table: AnyTable
+  searches: GoSearch[]
   name: string
   plural: string
   row: string
@@ -163,6 +175,7 @@ function kindConst(def: ColumnDef): string {
     uuid: "KindUUID",
     blob: "KindBlob",
     vector: "KindVector",
+    tsvector: "KindText",
   }
   return `strata.${names[def.kind]}`
 }
@@ -220,6 +233,7 @@ export function generateGo(schema: Record<string, unknown>, options: GoOptions):
 
     const fields = new Set<string>()
     const columns: GoColumn[] = []
+    const searchColumns: { field: string; column: AnyColumn }[] = []
     for (const column of Object.values(meta.columns)) {
       const def = column.def
       const field = goName(column.key)
@@ -227,6 +241,11 @@ export function generateGo(schema: Record<string, unknown>, options: GoOptions):
         throw new StrataError(`table ${meta.name}: two columns are named ${field} in Go`)
       fields.add(field)
       claim(`${plural}Column${field}`, `the name of ${meta.name}.${column.name}`)
+      if (def.kind === "tsvector") {
+        // Search columns are kept by the database: no field of rows, a strata.Search instead.
+        searchColumns.push({ field, column })
+        continue
+      }
       let base: string
       switch (def.kind) {
         case "text":
@@ -339,8 +358,21 @@ export function generateGo(schema: Record<string, unknown>, options: GoOptions):
       key = { type: `${row}Key`, columns: keyColumns, composite: true }
     }
     const tenant = meta.tenant ? columns.find((g) => g.column === meta.tenant!.column) : undefined
+    const searches = searchColumns.map(({ field, column }): GoSearch => {
+      const sources = isSearchColumn(column) ? column.sources : []
+      return {
+        field,
+        column,
+        source: sources.map((c) => columns.findIndex((g) => g.column === c)),
+        weights:
+          isSearchColumn(column) && column.def.search!.weights
+            ? sourceWeights(column).join("")
+            : "",
+      }
+    })
     goTables.push({
       table,
+      searches,
       name: meta.name,
       plural,
       row,
@@ -595,6 +627,14 @@ function columnDef(t: GoTable, c: GoColumn, keyPosition: number): string {
   return `{${parts.join(", ")}}`
 }
 
+function searchDef(s: GoSearch): string {
+  const search = s.column.def.search!
+  const parts = [`Column: ${quote(s.column.name)}`, `Config: ${quote(search.config)}`]
+  if (s.source.length) parts.push(`Source: []int{${s.source.join(", ")}}`)
+  if (s.weights) parts.push(`Weights: ${quote(s.weights)}`)
+  return `strata.SearchDef{${parts.join(", ")}}`
+}
+
 function emitTable(t: GoTable, line: (s?: string) => void): void {
   const { row, plural, name } = t
   const jsOnly = t.columns.filter((c) => c.column.def.defaultFn && !c.optional)
@@ -642,19 +682,27 @@ function emitTable(t: GoTable, line: (s?: string) => void): void {
   for (const l of aligned([
     [`${plural}Table`, `= ${quote(name)}`],
     ...t.columns.map((c) => [`${plural}Column${c.field}`, `= ${quote(c.column.name)}`]),
+    ...t.searches.map((s) => [`${plural}Column${s.field}`, `= ${quote(s.column.name)}`]),
   ]))
     line(`\t${l}`)
   line(")")
 
   line()
   line(`// ${plural}Columns are the typed columns of "${name}", for conditions and ordering.`)
+  if (t.searches.length)
+    line("// Search columns (tsvector) are for Match, Rank and Headline; rows do not hold them.")
   line(`type ${plural}Columns struct {`)
-  for (const l of aligned(t.columns.map((c) => [c.field, `strata.Col[${c.base}]`]))) line(`\t${l}`)
+  for (const l of aligned([
+    ...t.columns.map((c) => [c.field, `strata.Col[${c.base}]`]),
+    ...t.searches.map((s) => [s.field, "strata.Search"]),
+  ]))
+    line(`\t${l}`)
   line("}")
   line()
   line(`// ${plural} holds the typed columns of "${name}".`)
   line(`var ${plural} = ${plural}Columns{`)
   t.columns.forEach((c, i) => line(`\tstrata.NewCol[${c.base}](spec${plural}.Def(), ${i}),`))
+  for (const s of t.searches) line(`\tstrata.NewSearch(spec${plural}.Def(), ${searchDef(s)}),`)
   line("}")
 
   const dialect =

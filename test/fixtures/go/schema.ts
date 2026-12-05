@@ -19,6 +19,7 @@ import {
   tenant,
   text,
   timestamp,
+  tsvector,
   unique,
   uuid,
   varchar,
@@ -125,6 +126,18 @@ export const tagsRelations = relations(tags, ({ many }) => ({
   }),
 }))
 
+// Full-text search: a generated search column (FTS5 on SQLite, tsvector on PostgreSQL).
+export const articles = table("articles", {
+  id: integer().primaryKey().identity(),
+  title: text().notNull(),
+  body: text(),
+  search: tsvector(undefined, {
+    source: ["title", "body"],
+    config: "english",
+    weights: { title: "A", body: "B" },
+  }),
+})
+
 export const events = table("events", {
   name: text().notNull(),
   at: timestamp().notNull(),
@@ -142,4 +155,6 @@ export const documents = pgTable("documents", {
   moods: mood("moods").array(),
   meta: jsonb().notNull().default({}),
   at: timestamp(undefined, { withTimezone: false }),
+  // A plain tsvector the application writes (PostgreSQL only).
+  fts: tsvector(undefined, { config: "simple" }),
 })
