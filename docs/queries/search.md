@@ -38,6 +38,10 @@ export const articles = table("articles", {
   `unicode61 remove_diacritics 0` otherwise; `tokenize` sets another one.
 - On SQLite the table needs a single `integer` (or `bigint`) primary key: the FTS5 table follows
   its rowid.
+- The SQLite binding of opngw does not take search columns yet: its database node refuses
+  virtual tables, so a migration that creates the FTS5 table fails there (`denied`). They work
+  with `node:sqlite`, a `database/sql` SQLite driver and PostgreSQL (also through opngw's
+  PostgreSQL binding).
 - Without `source`, `tsvector()` is a plain PostgreSQL `tsvector` column (`pgTable` only) that
   the application writes, for example with `to_tsvector` in SQL. TypeScript reads it as text; Go
   leaves it out of rows. `match`, `rank` and `headline` work on it as well.
